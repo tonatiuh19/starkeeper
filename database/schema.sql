@@ -35,8 +35,8 @@ CREATE TABLE IF NOT EXISTS users (
   first_name VARCHAR(80) NOT NULL,
   last_name VARCHAR(80) NOT NULL,
   phone VARCHAR(32) NULL,
-  pin_hash VARCHAR(128) NULL,
-  pin_salt VARCHAR(32) NULL,
+  pin_hash VARCHAR(128) NULL, -- legacy; PINs live on tenant_memberships
+  pin_salt VARCHAR(32) NULL, -- legacy
   platform_role ENUM('platform_owner') NULL,
   status ENUM('active','disabled') NOT NULL DEFAULT 'active',
   last_login_at DATETIME NULL,
@@ -60,6 +60,8 @@ CREATE TABLE IF NOT EXISTS tenant_memberships (
   user_id INT UNSIGNED NOT NULL,
   role ENUM('owner','manager','counter','technician','viewer') NOT NULL,
   status ENUM('active','disabled') NOT NULL DEFAULT 'active',
+  pin_hash VARCHAR(128) NULL,
+  pin_salt VARCHAR(32) NULL,
   created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   PRIMARY KEY (id),
@@ -516,3 +518,12 @@ FROM tenants t
 JOIN users u ON u.email = 'alex@disruptinglabs.com'
 WHERE t.slug IN ('pomona', 'ontario', 'highland')
   AND NOT EXISTS (SELECT 1 FROM tenant_memberships m WHERE m.tenant_id = t.id AND m.user_id = u.id);
+
+CREATE TABLE IF NOT EXISTS auth_attempts (
+  id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  scope VARCHAR(32) NOT NULL,
+  subject VARCHAR(255) NOT NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (id),
+  KEY idx_auth_attempts_lookup (scope, subject, created_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

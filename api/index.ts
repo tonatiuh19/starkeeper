@@ -58,7 +58,11 @@ type JwtPayload = {
   tenantName: string | null;
 };
 
-type AuthedRequest = Request & { auth?: JwtPayload; bearer?: string };
+type AuthedRequest = Request & {
+  auth?: JwtPayload;
+  bearer?: string;
+  pinRole?: TenantRole;
+};
 
 let pool: Pool | null = null;
 
@@ -91,7 +95,10 @@ function jwtSecret(): string {
 }
 
 function notifySandbox(): boolean {
-  return process.env.VITEST === "true" || process.env.NOTIFY_SANDBOX === "true";
+  if (process.env.VITEST === "true") return true;
+  // Never log OTPs or skip reminders on production, even if the flag is left on.
+  if (process.env.VERCEL_ENV === "production") return false;
+  return process.env.NOTIFY_SANDBOX === "true";
 }
 
 function sha256(value: string): string {
@@ -714,16 +721,60 @@ export function hashPin(
   return { hash, salt };
 }
 
+/** DB-backed attempt counter. Serverless instances share no memory, so limits live in TiDB. */
+async function attemptsInWindow(
+  scope: string,
+  subject: string,
+  minutes: number,
+): Promise<number> {
+  const [rows] = await getPool().query<RowDataPacket[]>(
+    `SELECT COUNT(*) AS n FROM auth_attempts
+      WHERE scope = ? AND subject = ? AND created_at > DATE_SUB(UTC_TIMESTAMP(), INTERVAL ? MINUTE)`,
+    [scope, subject, minutes],
+  );
+  return Number(rows[0]?.n ?? 0);
+}
+
+async function recordAttempt(scope: string, subject: string): Promise<void> {
+  await getPool().query(
+    "INSERT INTO auth_attempts (scope, subject, created_at) VALUES (?, ?, UTC_TIMESTAMP())",
+    [scope, subject],
+  );
+  if (Math.random() < 0.02) {
+    await getPool().query(
+      "DELETE FROM auth_attempts WHERE created_at < DATE_SUB(UTC_TIMESTAMP(), INTERVAL 1 DAY)",
+    );
+  }
+}
+
+async function overLimit(
+  scope: string,
+  subject: string,
+  max: number,
+  minutes: number,
+): Promise<boolean> {
+  if (process.env.VITEST === "true" && process.env.SK_TEST_LIMITS !== "true")
+    return false;
+  return (await attemptsInWindow(scope, subject, minutes)) >= max;
+}
+
+async function visitInShop(shopId: number, visitId: number): Promise<boolean> {
+  const [rows] = await getPool().query<RowDataPacket[]>(
+    "SELECT id FROM visits WHERE id = ? AND tenant_id = ? LIMIT 1",
+    [visitId, shopId],
+  );
+  return Boolean(rows[0]);
+}
+
 async function pinTakenInShop(
   shopId: number,
   pin: string,
   exceptUserId: number,
 ): Promise<boolean> {
   const [rows] = await getPool().query<RowDataPacket[]>(
-    `SELECT u.id, u.pin_hash, u.pin_salt
+    `SELECT m.user_id AS id, m.pin_hash, m.pin_salt
        FROM tenant_memberships m
-       JOIN users u ON u.id = m.user_id
-      WHERE m.tenant_id = ? AND m.status = 'active' AND u.pin_hash IS NOT NULL AND u.id <> ?`,
+      WHERE m.tenant_id = ? AND m.status = 'active' AND m.pin_hash IS NOT NULL AND m.user_id <> ?`,
     [shopId, exceptUserId],
   );
   return rows.some((row) =>
@@ -1093,7 +1144,7 @@ function readPin(req: AuthedRequest): PinClaim | null | "bad" {
     return {
       sub: Number(pin.sub),
       tenantId: Number(pin.tenantId),
-      role: pin.role,
+      role: req.pinRole ?? pin.role,
       purpose: pin.purpose,
     };
   } catch {
@@ -1121,10 +1172,76 @@ function actingUserId(
   return pin ? pin.sub : Number(req.auth!.sub);
 }
 
+async function liveRole(
+  shopId: number,
+  userId: number,
+): Promise<TenantRole | null> {
+  const [rows] = await getPool().query<RowDataPacket[]>(
+    `SELECT m.role FROM tenant_memberships m JOIN users u ON u.id = m.user_id
+      WHERE m.tenant_id = ? AND m.user_id = ? AND m.status = 'active' AND u.status = 'active' LIMIT 1`,
+    [shopId, userId],
+  );
+  return rows[0] ? (String(rows[0].role) as TenantRole) : null;
+}
+
+/** Tokens live 12h. Re-read roles from the DB so removed or demoted staff lose access right away. */
+async function refreshClaims(req: AuthedRequest): Promise<"ok" | "gone"> {
+  const auth = req.auth!;
+  const [users] = await getPool().query<RowDataPacket[]>(
+    "SELECT platform_role, status FROM users WHERE id = ? LIMIT 1",
+    [auth.sub],
+  );
+  if (!users[0] || users[0].status !== "active") return "gone";
+  auth.platformRole =
+    users[0].platform_role === "platform_owner" ? "platform_owner" : null;
+  if (auth.platformRole !== "platform_owner") {
+    const role = await liveRole(Number(auth.tenantId), Number(auth.sub));
+    if (!role) return "gone";
+    auth.role = role;
+  }
+  const header = qstr(req.headers["x-station-pin"]);
+  if (header) {
+    const pin = readPin(req);
+    if (pin && pin !== "bad") {
+      const role = await liveRole(pin.tenantId, pin.sub);
+      if (!role) return "gone";
+      req.pinRole = role;
+    }
+  }
+  return "ok";
+}
+
 function requireTenant(roles: TenantRole[]) {
   return (req: AuthedRequest, res: Response, next: NextFunction) => {
     if (!req.auth?.tenantId)
       return res.status(403).json({ error: "Choose a station first." });
+    refreshClaims(req)
+      .then((state) => {
+        if (res.headersSent) return;
+        if (state === "gone")
+          return res
+            .status(403)
+            .json({ error: "You do not have access to this." });
+        return checkTenantRole(req, res, next, roles);
+      })
+      .catch((error) => {
+        console.error(
+          "[auth] membership check failed:",
+          error instanceof Error ? error.message : error,
+        );
+        if (!res.headersSent)
+          res.status(500).json({ error: "Something went wrong. Try again." });
+      });
+  };
+}
+
+function checkTenantRole(
+  req: AuthedRequest,
+  res: Response,
+  next: NextFunction,
+  roles: TenantRole[],
+) {
+  {
     const pin = readPin(req);
     if (pin === "bad")
       return res
@@ -1141,12 +1258,12 @@ function requireTenant(roles: TenantRole[]) {
           .json({ error: "You do not have access to this." });
       return next();
     }
-    if (req.auth.platformRole === "platform_owner") return next();
-    if (!req.auth.role || !roles.includes(req.auth.role)) {
+    if (req.auth!.platformRole === "platform_owner") return next();
+    if (!req.auth!.role || !roles.includes(req.auth!.role)) {
       return res.status(403).json({ error: "You do not have access to this." });
     }
     return next();
-  };
+  }
 }
 
 function tenantId(req: AuthedRequest): number {
@@ -1228,9 +1345,31 @@ export async function purgeTestFixtures(): Promise<{
   return { tenants: tenants.affectedRows ?? 0, users: users.affectedRows ?? 0 };
 }
 
+function allowedOrigin(
+  origin: string | undefined,
+  cb: (err: Error | null, allow?: boolean) => void,
+) {
+  if (!origin) return cb(null, true);
+  const allow = new Set(
+    [
+      process.env.PUBLIC_APP_URL,
+      process.env.VERCEL_URL && `https://${process.env.VERCEL_URL}`,
+      "http://localhost:8080",
+    ]
+      .filter(Boolean)
+      .map((value) => String(value).replace(/\/$/, "")),
+  );
+  return cb(
+    null,
+    allow.has(origin) ||
+      /^https:\/\/starkeeper[a-z0-9-]*\.vercel\.app$/.test(origin),
+  );
+}
+
 function buildApp(): Express {
   const app = express();
-  app.use(cors({ origin: true, credentials: true }));
+  app.set("trust proxy", 1);
+  app.use(cors({ origin: allowedOrigin, credentials: true }));
   app.use(express.json({ limit: "4mb" }));
 
   const otpLimiter = rateLimit({
@@ -1256,6 +1395,15 @@ function buildApp(): Express {
       return res.status(400).json({ error: "Enter a valid email." });
     const email = parsed.data.email.toLowerCase();
     try {
+      if (await overLimit("otp_request", email, 5, 60)) {
+        return res
+          .status(429)
+          .json({
+            error:
+              "Too many sign-in attempts. Wait a few minutes and try again.",
+          });
+      }
+      await recordAttempt("otp_request", email);
       const [users] = await getPool().query<RowDataPacket[]>(
         "SELECT id, status FROM users WHERE email = ? LIMIT 1",
         [email],
@@ -1298,6 +1446,13 @@ function buildApp(): Express {
     const email = parsed.data.email.toLowerCase();
     const code = parsed.data.code;
     try {
+      if (await overLimit("otp_fail", email, 10, 60)) {
+        return res
+          .status(429)
+          .json({
+            error: "Too many tries. Wait an hour and request a new code.",
+          });
+      }
       const [otps] = await getPool().query<RowDataPacket[]>(
         `SELECT * FROM otp_codes
           WHERE email = ? AND purpose = 'login' AND consumed_at IS NULL AND expires_at > UTC_TIMESTAMP()
@@ -1319,6 +1474,7 @@ function buildApp(): Express {
           "UPDATE otp_codes SET attempts = attempts + 1 WHERE id = ?",
           [otp.id],
         );
+        await recordAttempt("otp_fail", email);
         return res
           .status(400)
           .json({ error: "That code is expired or incorrect." });
@@ -2575,6 +2731,12 @@ function buildApp(): Express {
         .safeParse(req.body);
       if (!parsed.success)
         return res.status(400).json({ error: "Enter a valid amount." });
+      if (
+        parsed.data.visitId &&
+        !(await visitInShop(tenantId(req), parsed.data.visitId))
+      ) {
+        return res.status(404).json({ error: "Visit not found." });
+      }
       const actor = await resolveActor(req);
       if (!isActor(actor))
         return res
@@ -3260,8 +3422,8 @@ function buildApp(): Express {
         if (nextPin) {
           const hashed = hashPin(nextPin);
           await getPool().query(
-            "UPDATE users SET pin_hash = ?, pin_salt = ? WHERE id = ?",
-            [hashed.hash, hashed.salt, userId],
+            "UPDATE tenant_memberships SET pin_hash = ?, pin_salt = ? WHERE id = ? AND tenant_id = ?",
+            [hashed.hash, hashed.salt, result.insertId, tenantId(req)],
           );
         }
         await writeAudit(
@@ -3307,11 +3469,32 @@ function buildApp(): Express {
           .json({ error: "Only an owner can add another owner." });
       }
       const [rows] = await getPool().query<RowDataPacket[]>(
-        "SELECT id, user_id FROM tenant_memberships WHERE id = ? AND tenant_id = ? LIMIT 1",
+        "SELECT id, user_id, role FROM tenant_memberships WHERE id = ? AND tenant_id = ? LIMIT 1",
         [qstr(req.params.id), tenantId(req)],
       );
       if (!rows[0])
         return res.status(404).json({ error: "Staff member not found." });
+      const platform = req.auth!.platformRole === "platform_owner";
+      if (!platform && Number(rows[0].user_id) === Number(req.auth!.sub)) {
+        return res
+          .status(403)
+          .json({ error: "You cannot change your own role." });
+      }
+      if (!platform && req.auth!.role !== "owner" && rows[0].role === "owner") {
+        return res
+          .status(403)
+          .json({ error: "Only an owner can change another owner." });
+      }
+      if (rows[0].role === "owner" && role !== "owner") {
+        const [owners] = await getPool().query<RowDataPacket[]>(
+          "SELECT COUNT(*) AS n FROM tenant_memberships WHERE tenant_id = ? AND role = 'owner' AND status = 'active'",
+          [tenantId(req)],
+        );
+        if (Number(owners[0]?.n ?? 0) <= 1)
+          return res
+            .status(409)
+            .json({ error: "A shop needs at least one owner." });
+      }
       if (
         role === "manager" &&
         (await managerClaimedElsewhere(Number(rows[0].user_id), tenantId(req)))
@@ -3347,7 +3530,7 @@ function buildApp(): Express {
       if (!parsed.success)
         return res.status(400).json({ error: "Use a PIN of 4 to 6 digits." });
       const [rows] = await getPool().query<RowDataPacket[]>(
-        `SELECT m.user_id FROM tenant_memberships m
+        `SELECT m.id, m.user_id FROM tenant_memberships m
         WHERE m.id = ? AND m.tenant_id = ? AND m.status = 'active' LIMIT 1`,
         [qstr(req.params.id), tenantId(req)],
       );
@@ -3361,8 +3544,8 @@ function buildApp(): Express {
       }
       const next = hashPin(parsed.data.pin);
       await getPool().query(
-        "UPDATE users SET pin_hash = ?, pin_salt = ? WHERE id = ?",
-        [next.hash, next.salt, userId],
+        "UPDATE tenant_memberships SET pin_hash = ?, pin_salt = ? WHERE id = ? AND tenant_id = ?",
+        [next.hash, next.salt, rows[0].id, tenantId(req)],
       );
       await writeAudit(
         tenantId(req),
@@ -3429,10 +3612,16 @@ function buildApp(): Express {
         .safeParse(req.body);
       if (!parsed.success)
         return res.status(400).json({ error: "Use a PIN of 4 to 6 digits." });
+      if (!req.auth?.tenantId)
+        return res.status(403).json({ error: "Choose a station first." });
       const [rows] = await getPool().query<RowDataPacket[]>(
-        "SELECT pin_hash, pin_salt FROM users WHERE id = ? LIMIT 1",
-        [req.auth!.sub],
+        "SELECT pin_hash, pin_salt FROM tenant_memberships WHERE tenant_id = ? AND user_id = ? AND status = 'active' LIMIT 1",
+        [tenantId(req), req.auth!.sub],
       );
+      if (!rows[0])
+        return res
+          .status(403)
+          .json({ error: "You do not have access to this." });
       const current = rows[0];
       if (
         current?.pin_hash &&
@@ -3445,18 +3634,15 @@ function buildApp(): Express {
       ) {
         return res.status(401).json({ error: "Enter your current PIN." });
       }
-      if (
-        req.auth?.tenantId &&
-        (await pinTakenInShop(tenantId(req), parsed.data.pin, req.auth.sub))
-      ) {
+      if (await pinTakenInShop(tenantId(req), parsed.data.pin, req.auth.sub)) {
         return res
           .status(409)
           .json({ error: "That PIN is already used in this shop." });
       }
       const next = hashPin(parsed.data.pin);
       await getPool().query(
-        "UPDATE users SET pin_hash = ?, pin_salt = ? WHERE id = ?",
-        [next.hash, next.salt, req.auth!.sub],
+        "UPDATE tenant_memberships SET pin_hash = ?, pin_salt = ? WHERE tenant_id = ? AND user_id = ?",
+        [next.hash, next.salt, tenantId(req), req.auth!.sub],
       );
       res.json({ ok: true });
     },
@@ -3471,22 +3657,38 @@ function buildApp(): Express {
         .safeParse(req.body);
       if (!parsed.success || !req.auth?.tenantId)
         return res.status(400).json({ error: "Use a PIN of 4 to 6 digits." });
+      const sessionKey = `${tenantId(req)}:${req.auth.sub}`;
+      const shopKey = String(tenantId(req));
+      if (
+        (await overLimit("pin_fail", sessionKey, 5, 15)) ||
+        (await overLimit("pin_fail_shop", shopKey, 30, 15))
+      ) {
+        return res
+          .status(429)
+          .json({
+            error: "Too many PIN tries. Wait 15 minutes and try again.",
+            code: "pin_locked",
+          });
+      }
       const [rows] = await getPool().query<RowDataPacket[]>(
-        `SELECT u.id, u.first_name, u.last_name, u.pin_hash, u.pin_salt, m.role
+        `SELECT u.id, u.first_name, u.last_name, m.pin_hash, m.pin_salt, m.role
          FROM tenant_memberships m
          JOIN users u ON u.id = m.user_id
-        WHERE m.tenant_id = ? AND m.status = 'active' AND u.pin_hash IS NOT NULL`,
+        WHERE m.tenant_id = ? AND m.status = 'active' AND u.status = 'active' AND m.pin_hash IS NOT NULL`,
         [tenantId(req)],
       );
       const match = rows.find((row) =>
         pinMatches(parsed.data.pin, String(row.pin_hash), String(row.pin_salt)),
       );
-      if (!match)
+      if (!match) {
+        await recordAttempt("pin_fail", sessionKey);
+        await recordAttempt("pin_fail_shop", shopKey);
         return res.status(401).json({ error: "That PIN is not recognized." });
+      }
       if (shopSession(req) && String(match.role) !== "owner") {
         const [self] = await getPool().query<RowDataPacket[]>(
-          "SELECT pin_hash FROM users WHERE id = ? LIMIT 1",
-          [req.auth!.sub],
+          "SELECT pin_hash FROM tenant_memberships WHERE tenant_id = ? AND user_id = ? LIMIT 1",
+          [tenantId(req), req.auth!.sub],
         );
         if (!self[0]?.pin_hash) {
           return res
@@ -3495,6 +3697,7 @@ function buildApp(): Express {
         }
       }
       if (!shopSession(req) && Number(match.id) !== Number(req.auth!.sub)) {
+        await recordAttempt("pin_fail", sessionKey);
         return res.status(401).json({ error: "That PIN is not recognized." });
       }
       const pinToken = jwt.sign(
@@ -3583,6 +3786,12 @@ function buildApp(): Express {
         .safeParse(req.body);
       if (!parsed.success)
         return res.status(400).json({ error: "Enter a valid VIN." });
+      if (
+        parsed.data.visitId &&
+        !(await visitInShop(tenantId(req), parsed.data.visitId))
+      ) {
+        return res.status(404).json({ error: "Visit not found." });
+      }
       const actor = await resolveActor(req);
       if (!isActor(actor))
         return res
@@ -3740,7 +3949,10 @@ function buildApp(): Express {
         const mapped = friendlyDbError(error);
         const message = error instanceof Error ? error.message : mapped.error;
         if (/^VinAudit\b/.test(message) || message.includes("VinAudit")) {
-          return res.status(502).json({ error: message.slice(0, 200) });
+          console.error("[lookup] vinaudit failed:", message);
+          return res
+            .status(502)
+            .json({ error: "VinAudit could not read that VIN. Try again." });
         }
         res.status(mapped.status).json({ error: mapped.error });
       }
@@ -3853,7 +4065,7 @@ function buildApp(): Express {
   app.post(
     "/api/admin/visits/:id/photos",
     requireAuth,
-    requireTenant(READ_ROLES),
+    requireTenant(FLOOR_WRITE),
     async (req: AuthedRequest, res) => {
       const parsed = z
         .object({
@@ -3903,7 +4115,7 @@ function buildApp(): Express {
   app.post(
     "/api/admin/punches",
     requireAuth,
-    requireTenant(READ_ROLES),
+    requireTenant(FLOOR_WRITE),
     async (req: AuthedRequest, res) => {
       const parsed = z
         .object({ action: z.enum(["in", "out"]) })
@@ -4177,8 +4389,8 @@ function buildApp(): Express {
       for (const row of rows)
         settings[String(row.setting_key)] = row.setting_value ?? null;
       const [selfPin] = await getPool().query<RowDataPacket[]>(
-        "SELECT pin_hash FROM users WHERE id = ? LIMIT 1",
-        [req.auth!.sub],
+        "SELECT pin_hash FROM tenant_memberships WHERE tenant_id = ? AND user_id = ? LIMIT 1",
+        [tenantId(req), req.auth!.sub],
       );
       res.json({
         tenant: tenantRows[0] ?? null,
