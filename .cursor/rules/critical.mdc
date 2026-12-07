@@ -1,0 +1,25 @@
+---
+description: Critical StarKeeper project rules — always apply
+alwaysApply: true
+---
+
+# Critical Rules (NO EXCEPTIONS)
+
+- **npm only** — never pnpm or yarn
+- **Schema first**: always check `database/schema.sql` before any SQL; never assume column names
+- **Never edit `database/schema.sql` directly for schema changes** — write a migration in `database/migrations/` first, apply it, then update `schema.sql` to match
+- **API monolith**: all required API logic stays **inline** in `api/index.ts` (Vercel serverless). Do **not** runtime-import from `shared/` or sibling `api/*.ts` in the API — `import type` only. Shared runtime modules break prod with `ERR_MODULE_NOT_FOUND`
+- **Redux only for data**: never axios/fetch in components; use `createAsyncThunk` in slices; components only dispatch + select
+- **Fix root causes** — never patch around type errors or bugs
+- **No breaking changes**
+- **API + swagger**: any change to `api/index.ts` routes/behavior → update `api/swagger.yaml`
+- **Design system**: relevant UI changes → update `DESIGN_SYSTEM.md` when applicable
+- **i18n**: new user-visible strings → both `client/locales/en/translation.json` and `es/translation.json`, use `t('key')` — never hardcode UI copy
+- **No long dashes (—) in customer-facing copy**: emails, SMS, public pages, and the staff console (EN + ES) must not use " — " to join sentences. Write a period or a comma. For title separators use " · ". Allowed: a lone "—" as an empty-value placeholder in tables and code comments. Enforced by `client/locales/noEmDash.spec.ts`.
+- **Tests and local QA: never send real notifications.** `VITEST=true` must never send live Resend email. `NOTIFY_SANDBOX=true` logs OTP codes and skips Resend. Integration tests that write to TiDB must clean fixtures (`@example.test` users and `sktest-` tenants) via `purgeTestFixtures`.
+- **Review chat history** before changing code so you do not reintroduce fixed issues
+- Prefer reusable components/utilities when it avoids debt
+- **Mobile (mandatory — see `.cursor/rules/mobile-responsive.mdc`):** public + login + admin UI must fit ~320px+ with **no document horizontal scroll**. Through 1194px the admin shell is a bottom tab bar plus a "More" sheet. A wider desktop keeps the left rail.
+- **Tablet console (mandatory — see `.cursor/rules/tablet-console.mdc`):** staff UI is tablet-first. The owner email enrolls the tablet, a PIN selects the person and their role, a personal login cannot raise its role, and an idle tablet locks to a PIN screen.
+- Frontend: clean UX; UI logs via `client/utils/logger.ts`
+- **Deploy**: production via `npm run deploy:prod` (not a raw `vercel --prod` alone)

@@ -1,0 +1,27 @@
+---
+description: Frontend styling, i18n, forms, and UI conventions
+globs: client/**/*.{ts,tsx,css}
+alwaysApply: false
+---
+
+# Frontend Conventions
+
+## Paths
+- `@/*` → `client/`, `@shared/*` → `shared/`
+
+## Styling
+- Tailwind tokens from `client/global.css` / `tailwind.config.ts`
+- **Never** arbitrary colors (`text-emerald-500`, `bg-amber-400`)
+- Use semantic tokens: `primary`, `accent`, `destructive`, `muted`, `secondary`, `foreground`, `background`, `border`, `card`, `input`, `ring`, `star`, `success`, `warning`
+- Prefer existing `client/components/ui/` and Lucide icons
+- Lists inside the admin console use `client/components/ui/data-grid.tsx`
+
+## i18n
+- New UI strings → EN + ES locale files + `t('key')` via `useTranslation()`
+- No em dash in customer-facing copy
+
+## Forms
+- Formik + Yup. Submit via Redux thunks
+
+## Logging
+- UI: `client/utils/logger.ts` only

@@ -1,0 +1,24 @@
+---
+description: Mandatory mobile responsiveness — no document horizontal scroll
+alwaysApply: true
+---
+
+# Mobile responsiveness (MANDATORY)
+
+Every public page, login, admin shell, form, grid, and modal must work on phones (~320–430px) and tablets.
+
+## Non-negotiable
+
+1. **No document-level horizontal scrolling.** Users scroll vertically only at the document or at `portal-main`.
+2. **Fit the screen** at ~320px+. Primary actions stay on screen.
+3. **Contain sideways scroll** for wide grids: `.table-scroll` with `max-width: 100%` and `min-width: 0`. Under `sm`, grids render the mobile card when one is provided.
+4. **Admin shell through 1194px** matches Groundwork: bottom tab bar (up to 4 destinations) plus a **More** bottom sheet. That covers phones and tablets. A wider desktop keeps the left rail with category labels. No burger that widens the page.
+5. **Login** is one column below `lg`. The second column is `hidden lg:flex` and both columns share `100dvh`.
+6. Validate at ~320px and ~375px. Confirm `document.documentElement.scrollWidth <= clientWidth`.
+
+## Anti-patterns
+
+- Desktop-only grids that stay multi-column on phones without a card fallback
+- `100vw` full-bleed layouts
+- Wide `min-width` tables without a scroll wrapper
+- Hiding overflow only with `body { overflow-x: hidden }`

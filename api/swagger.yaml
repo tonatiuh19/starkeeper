@@ -1,0 +1,207 @@
+openapi: 3.0.3
+info:
+  title: StarKeeper API
+  version: 0.1.0
+  description: Passwordless station console. All routes live in api/index.ts.
+servers:
+  - url: /
+paths:
+  /api/health:
+    get:
+      summary: Liveness
+      responses:
+        "200":
+          description: OK
+  /api/auth/otp/request:
+    post:
+      summary: Email a one-time code if the staff account exists
+      responses:
+        "200":
+          description: Always ok when the address is well formed
+        "400":
+          description: Invalid email
+  /api/auth/otp/verify:
+    post:
+      summary: Exchange a 6-digit code for a JWT
+      responses:
+        "200":
+          description: Token and user
+        "400":
+          description: Expired or incorrect code
+  /api/auth/me:
+    get:
+      summary: Current staff user. Returns a new token when the station on the old token no longer exists.
+      responses:
+        "200":
+          description: User
+        "401":
+          description: Sign in required
+  /api/auth/switch-tenant:
+    post:
+      summary: Switch the active station on the token
+      responses:
+        "200":
+          description: New token
+  /api/admin/tenants:
+    get:
+      summary: Stations the user can open
+      responses:
+        "200":
+          description: Tenant list
+  /api/admin/dashboard:
+    get:
+      summary: Cars in the shop, plus no-sales, pending discounts, and reminders due for an owner. A technician does not receive the stuck counts.
+      responses:
+        "200":
+          description: DashboardSummary
+  /api/admin/reports/summary:
+    get:
+      summary: Station report counts
+      responses:
+        "200":
+          description: ReportSummary
+  /api/admin/estimator:
+    get:
+      summary: Population smog fail-rate guidance by model year
+      parameters:
+        - in: query
+          name: year
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: FailEstimate. Not an official result.
+  /api/admin/vehicles:
+    get:
+      summary: Vehicles, server-side search, sort, and page
+  /api/admin/customers:
+    get:
+      summary: Customers grid
+    post:
+      summary: Create a customer
+  /api/admin/customers/{id}:
+    patch:
+      summary: Update a customer's name, phone, and email
+  /api/admin/visits:
+    get:
+      summary: Inspection visits grid
+  /api/admin/visits/{id}:
+    patch:
+      summary: Record a station result (pass, fail, abort) or sign off. The technician, owner, or manager may sign off. is_official stays false.
+  /api/admin/check-ins:
+    post:
+      summary: Check in a vehicle and store guidance separately from the result
+  /api/admin/history:
+    get:
+      summary: Inspection history grid
+    post:
+      summary: Add a history row for a plate already on file
+  /api/admin/receipts:
+    get:
+      summary: Receipts grid, including a discount that is still waiting for approval
+    post:
+      summary: Create a draft or issued receipt. A technician discount stays pending.
+  /api/admin/receipts/{id}:
+    patch:
+      summary: Change the amount or memo on a draft receipt. An issued receipt stays as it was.
+  /api/admin/receipts/{id}/decision:
+    post:
+      summary: An owner or manager approves or rejects a pending discount. A technician cannot approve their own.
+  /api/admin/reminders:
+    get:
+      summary: Reminders grid
+    post:
+      summary: Schedule a smog, registration, or follow-up reminder
+  /api/admin/reminders/{id}:
+    patch:
+      summary: Change the due date of a scheduled reminder
+  /api/admin/renewals:
+    get:
+      summary: DMV registration notices grid
+    post:
+      summary: Save a renewal notice and schedule a registration reminder. Not a Smog Check certificate.
+  /api/admin/locations:
+    get:
+      summary: Locations grid
+    post:
+      summary: Add a location
+  /api/admin/locations/{id}:
+    patch:
+      summary: Update a location name, code, and city
+  /api/admin/staff:
+    get:
+      summary: Staff grid
+    post:
+      summary: Invite staff by email. Managers cannot add owners. A manager can belong to one shop only. An owner may set a 4 to 6 digit PIN on create.
+  /api/admin/staff/{id}:
+    patch:
+      summary: Change a staff role. A manager can belong to one shop only.
+  /api/admin/audit:
+    get:
+      summary: Audit grid
+  /api/admin/settings:
+    get:
+      summary: Tenant profile, system settings, and whether the signed-in person has a PIN.
+    patch:
+      summary: Not used. Shop profile is PATCH /api/admin/settings/shop
+  /api/admin/settings/shop:
+    patch:
+      summary: Set STAR or non-STAR, ARD, the no-sale alert, and the idle lock in minutes.
+  /api/admin/staff/{id}/pin:
+    post:
+      summary: Owner sets or resets a staff PIN for this shop. A PIN cannot match another person in the same shop.
+  /api/auth/console/lock:
+    post:
+      summary: Lock this login until a PIN. Other logins for the same person stay open. Shop routes then return 423 until POST /api/auth/pin/verify.
+  /api/auth/pin/set:
+    post:
+      summary: Set the signed-in employee's PIN
+  /api/auth/pin/verify:
+    post:
+      summary: Exchange a PIN for a shift token sent as X-Station-Pin. On an owner session any shop PIN works after that owner has a PIN, and the owner PIN returns to the full menu. On a personal session only that person's PIN works. The token lasts 12 hours. A correct PIN also opens a locked login. Shop routes stay closed for that login until then.
+  /api/admin/lookups:
+    post:
+      summary: BAR inspection history when BAR_APP_ID and BAR_APP_KEY are set. Otherwise the technician records what the public inspection page shows. provider vinaudit uses VINAUDIT_API_KEY, VINAUDIT_USER, and VINAUDIT_PASS. It reuses a report id for the same VIN for 90 days. Title history is guidance only. AutoCheck still uses AUTOCHECK_API_URL and AUTOCHECK_API_KEY.
+  /api/admin/visits/{id}/no-sale:
+    post:
+      summary: Close a visit without an invoice. A reason and a sentence are required. Existing reasons only gain notes.
+  /api/admin/visits/{id}/photos:
+    post:
+      summary: Store a plate, car, or report photo on the visit
+  /api/admin/punches:
+    post:
+      summary: Clock in or out for the PIN employee
+  /api/admin/cash-closes:
+    post:
+      summary: An owner or manager compares cash and card counted against that employee's issued receipts.
+  /api/admin/reports/day:
+    get:
+      summary: No-sales, technician pass rates, lookup gaps, and after-hours or repeat VIN flags
+  /api/admin/star-shops:
+    get:
+      summary: Other STAR shops this station can drive a car to
+  /api/admin/directory:
+    get:
+      summary: Employee names for grid filters
+  /api/cron/reminders:
+    get:
+      summary: Daily Vercel cron. Sends due reminder emails. Authorization Bearer CRON_SECRET. 15:00 UTC (8:00 AM Pacific during daylight time).
+      responses:
+        "200":
+          description: Counts of due, sent, and skipped reminders
+        "401":
+          description: Unauthorized
+    post:
+      summary: Same sender as GET, for a manual trigger.
+      responses:
+        "200":
+          description: Counts of due, sent, and skipped reminders
+        "401":
+          description: Unauthorized
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+security:
+  - bearerAuth: []

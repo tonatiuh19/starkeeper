@@ -1,0 +1,19 @@
+---
+description: API serverless rules — keep logic inline in api/index.ts
+globs: api/**/*
+alwaysApply: false
+---
+
+# API (Vercel Serverless)
+
+- All routes and helpers needed at runtime live **inline** in `api/index.ts`
+- Shared types: `import type { ... } from "../shared/api"` only
+- Do **not** `import` runtime modules from `../shared/` or `./sibling` (breaks Vercel)
+- Update `api/swagger.yaml` when endpoints change
+- Dev: Vite on **8080**, Express API on **8081**, Vite proxies `/api`
+- Only add endpoints when needed (secrets, DB, server-only logic)
+- Keep TypeScript types consistent across `client/`, `api/index.ts`, and `shared/`
+- Return `{ error: string }` with correct status (400/401/403/404/409) — friendly messages, never raw driver errors
+- Passwordless email OTP only. Never store or return passwords
+- Every tenant query filters by `tenant_id` from the JWT. `platform_owner` may switch tenant. It does not skip the tenant filter
+- Smog fail-rate output is guidance. It must never be stored as an official inspection result

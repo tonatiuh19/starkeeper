@@ -1,0 +1,36 @@
+---
+description: Testing culture — API integration, deploy gates, Vitest layout
+alwaysApply: true
+---
+
+# Testing & Deploy Culture
+
+## Tests are part of the change
+
+- Bugfixes and non-trivial behavior changes ship with a regression test in the same turn
+- Cover auth 401/403, role gates, empty grids, and the smog estimator boundaries (1975, 1999, 2000, missing years)
+
+## Layout (Vitest)
+
+| Layer | Glob | Env |
+|-------|------|-----|
+| API unit / integration | `api/**/*.test.ts` | node |
+| Unit helpers | `client/**/*.spec.ts` | node |
+| UI components | `client/**/*.spec.tsx` | jsdom |
+
+- `VITEST=true` is set in `vitest.config.ts` and must never send Resend email
+- Real TiDB integration uses `@example.test` emails and `sktest-` tenant slugs, cleaned in `afterAll` with `purgeTestFixtures`
+- One integration worker (`maxWorkers: 1`) so suites do not stampede TiDB
+
+## Deploy gate
+
+- Production: `npm run deploy:prod`
+- Pre-deploy: `check:api-inline` → `typecheck` → `test` → `vercel --prod` → `app_version`
+- Skip checks only when the user explicitly passes `--skip-checks`
+
+## Commands
+
+- `npm test`
+- `npm run check:api-inline`
+- `npm run db:migrate`
+- `npm run test:cleanup-fixtures`

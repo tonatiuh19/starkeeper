@@ -1,0 +1,42 @@
+---
+description: Tablet-first staff console, PIN roles, and idle lock
+alwaysApply: true
+---
+
+# Tablet console (MANDATORY)
+
+The staff console is used on tablets first. Phones still follow `.cursor/rules/mobile-responsive.mdc`. A wide desktop keeps the left rail.
+
+## Layout
+
+- Design for portrait and landscape tablets, about 768–1194px. Primary actions are at least 48px tall.
+- A tablet uses the same shell as the phone: top brand bar, bottom tabs (Overview, Check in, Inspections, Customers, More), and a More sheet. A wider desktop keeps the left rail.
+- On a tablet, a list is a card or a short tappable row. A wide grid stays inside `.table-scroll`.
+- Keep the brand: paper, brown, star gold, ink, and the hard offset shadow. No new palette and no glass blur.
+- One task per screen. Create stays in a modal. Edit stays in the side panel. Both fit the tablet with no document horizontal scroll.
+
+## Who is at the tablet
+
+- The owner signs the tablet in with email. That session is the shop session.
+- Another person takes the counter with their PIN. Nav and the API actor follow that PIN role until they switch or the screen locks.
+- A technician who signs in with their own email starts in Live and cannot turn it off. Their menu is check-in, vehicles, customers, inspections, and history. Reports, the day board, receipts, reminders, staff, and shop settings stay hidden. A PIN on that tablet cannot open them. The owner email session is required. Taking payment and saving a registration notice stay on the inspection panel.
+- A manager or viewer who signs in with their own email keeps that role's menu. A PIN cannot raise it to owner.
+- The owner sets or resets each person's PIN from the staff panel. The PIN is 4 to 6 digits, stored only as a scrypt hash.
+- The PIN token lives in `sessionStorage`. Never put it in the URL, `localStorage`, or a log.
+
+## Live and Overview
+
+- Switch employee is the only handoff. It locks the tablet for a PIN. There is no separate Live button.
+- A technician, manager, or viewer PIN on the owner session hides the rail and opens Overview. Menu opens that person's pages as a sheet. Switch employee stays on the screen.
+- The owner PIN restores the full rail. That is how the owner gets the full portal back.
+- The owner sets their own PIN before handing the tablet over. Without it, Switch employee stays on the full menu and explains why.
+- A technician email stays on the counter menu. Their PIN cannot open the full portal.
+- Overview is the bay. It lists the cars in the shop right now. Each row opens that visit. Check in is the primary action. The owner also sees stuck work: no-sales, discounts waiting, and reminders due today. No charts.
+- Check in does not ask for a PIN again after one is active. The owner email, with Live off, does not show that PIN card.
+
+## Idle lock
+
+- After 5 minutes with no touch, cover the console. The owner can change that idle time in shop settings. The lock waits until the signed-in person has a PIN, so a new tablet is not stuck on a screen nobody can open.
+- The lock shows the shop name and the clock. No customer name, plate, VIN, receipt, or photo.
+- On an owner session, any active staff PIN for that shop resumes as that person. On a personal email session, only that person's PIN resumes.
+- An active PIN lasts the shift. Idle locks the screen. Do not expire a PIN after 10 minutes while someone is still working.

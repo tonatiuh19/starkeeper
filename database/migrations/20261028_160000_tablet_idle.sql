@@ -1,0 +1,1 @@
+ALTER TABLE tenants ADD COLUMN idle_lock_minutes INT NOT NULL DEFAULT 5;
