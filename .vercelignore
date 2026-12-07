@@ -1,0 +1,8 @@
+# Never upload: every file under api/ becomes a serverless function, so tests must stay local.
+api/**/*.test.ts
+coverage/
+*.log
+.env
+.env.*
+!.env.example
+dist-ssr/
