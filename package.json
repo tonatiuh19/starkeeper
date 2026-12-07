@@ -5,13 +5,18 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build",
-    "test": "vitest --run",
+    "test": "vitest --run --project unit --project ui",
     "format.fix": "prettier --write .",
     "typecheck": "tsc",
     "check:api-inline": "tsx scripts/check-api-inline.ts",
     "deploy:prod": "tsx scripts/deploy-prod.ts",
     "db:migrate": "tsx scripts/apply-migrations.ts",
-    "test:cleanup-fixtures": "tsx scripts/cleanup-fixtures.ts"
+    "test:cleanup-fixtures": "tsx scripts/cleanup-fixtures.ts",
+    "test:unit": "vitest --run --project unit",
+    "test:ui": "vitest --run --project ui",
+    "test:integration": "vitest --run --project integration",
+    "test:all": "vitest --run",
+    "deploy:stamp-version": "tsx scripts/deploy-prod.ts --stamp-only"
   },
   "dependencies": {
     "@reduxjs/toolkit": "^2.13.0",

@@ -17,8 +17,20 @@ export default defineConfig({
         plugins: [react()],
         resolve: { alias },
         test: {
-          name: "node",
+          name: "unit",
           include: ["api/**/*.test.ts", "client/**/*.spec.ts"],
+          exclude: ["api/**/*.integration.test.ts"],
+          environment: "node",
+          env: { VITEST: "true" },
+        },
+      },
+      {
+        plugins: [react()],
+        resolve: { alias },
+        test: {
+          // Real TiDB: writes sktest-* fixtures, purged afterwards.
+          name: "integration",
+          include: ["api/**/*.integration.test.ts"],
           environment: "node",
           env: { VITEST: "true" },
           testTimeout: 45_000,
@@ -31,7 +43,7 @@ export default defineConfig({
         plugins: [react()],
         resolve: { alias },
         test: {
-          name: "jsdom",
+          name: "ui",
           include: ["client/**/*.spec.tsx"],
           environment: "jsdom",
           setupFiles: ["client/test/setup.ts"],

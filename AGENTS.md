@@ -7,11 +7,12 @@ California smog-station software. Vercel serverless, TiDB, passwordless email OT
 ```bash
 npm install
 npm run dev          # Vite :8080, API :8081
-npm test
+npm test                 # fast: unit + ui
+npm run test:all         # adds TiDB integration
 npm run typecheck
 npm run check:api-inline
 npm run db:migrate
-npm run deploy:prod  # inline check, typecheck, tests, vercel --prod, app_version
+npm run deploy:prod  # git gate, migrations, typecheck, build, tests, vercel, smoke test, tag
 ```
 
 Use npm only.
