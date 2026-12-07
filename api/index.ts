@@ -1362,7 +1362,7 @@ function allowedOrigin(
   return cb(
     null,
     allow.has(origin) ||
-      /^https:\/\/starkeeper[a-z0-9-]*\.vercel\.app$/.test(origin),
+      /^https:\/\/starkeeper(-[a-z0-9]+)?-alex-gomez-s-dislabs\.vercel\.app$/.test(origin),
   );
 }
 
