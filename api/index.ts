@@ -14,6 +14,9 @@ import express, {
   type Response,
 } from "express";
 import rateLimit from "express-rate-limit";
+import { put as blobPut, del as blobDel } from "@vercel/blob";
+import fs from "fs";
+import path from "path";
 import jwt from "jsonwebtoken";
 import mysql, {
   type Pool,
@@ -912,8 +915,8 @@ function toAuthUser(
   };
 }
 
-function escapeHtml(value: string): string {
-  return value
+function escapeHtml(value: unknown): string {
+  return String(value ?? "")
     .replace(/&/g, "&amp;")
     .replace(/</g, "&lt;")
     .replace(/>/g, "&gt;")
@@ -1099,12 +1102,10 @@ function requireAuth(req: AuthedRequest, res: Response, next: NextFunction) {
     .then((locked) => {
       if (res.headersSent) return;
       if (locked)
-        return res
-          .status(423)
-          .json({
-            error: "Enter a PIN to open the counter.",
-            code: "console_locked",
-          });
+        return res.status(423).json({
+          error: "Enter a PIN to open the counter.",
+          code: "console_locked",
+        });
       return next();
     })
     .catch((error) => {
@@ -1328,6 +1329,13 @@ export async function seedTestTenant(label: string): Promise<{
   return { tenantId: tenant.insertId, ownerEmail, technicianEmail };
 }
 
+/** Tests only: direct DB access for fixture time travel. */
+export function getPoolForTests(): Pool {
+  if (process.env.VITEST !== "true")
+    throw new Error("Test helper is unavailable.");
+  return getPool();
+}
+
 export async function purgeTestFixtures(): Promise<{
   tenants: number;
   users: number;
@@ -1343,6 +1351,175 @@ export async function purgeTestFixtures(): Promise<{
     "DELETE FROM users WHERE email LIKE '%@example.test'",
   );
   return { tenants: tenants.affectedRows ?? 0, users: users.affectedRows ?? 0 };
+}
+
+// ── AutoCheck vehicle history reports ────────────────────────────────────────
+// AUTOCHECK_MODE=sandbox (default) returns a watermarked SAMPLE report built locally.
+// AUTOCHECK_MODE=live is reserved for Experian's API once the contract and docs arrive.
+// Report HTML lives in Vercel Blob (US, iad1). TiDB keeps only the VIN, consent and a pointer.
+
+export const VEHICLE_REPORT_RETENTION_DAYS = 90;
+
+export function autoCheckMode(): "sandbox" | "live" {
+  return process.env.AUTOCHECK_MODE?.trim() === "live" ? "live" : "sandbox";
+}
+
+/** Small deterministic hash so the same VIN always shows the same sample. */
+function vinSeed(vin: string): number {
+  let h = 2166136261;
+  for (const ch of vin) h = Math.imul(h ^ ch.charCodeAt(0), 16777619) >>> 0;
+  return h;
+}
+
+export type ReportContext = {
+  vin: string;
+  year: number | null;
+  make: string;
+  model: string;
+  odometer: number | null;
+  shopName: string;
+  consentName: string;
+  ranBy: string;
+  createdAt: Date;
+  expiresAt: Date;
+};
+
+/** Sandbox report. Every page says SAMPLE: it is never Experian data. */
+export function sampleAutoCheckHtml(c: ReportContext): string {
+  const seed = vinSeed(c.vin);
+  const owners = 1 + (seed % 3);
+  const score = 70 + (seed % 25);
+  const currentYear = c.createdAt.getUTCFullYear();
+  const firstYear = c.year ?? currentYear - 8;
+  const miles = c.odometer ?? 60_000 + (seed % 70_000);
+  const readings = [0.25, 0.5, 0.75, 1].map((f, i) => ({
+    year: Math.min(
+      currentYear,
+      firstYear + Math.round((currentYear - firstYear) * f),
+    ),
+    miles: Math.round(miles * f),
+    source: [
+      "Dealer service",
+      "State inspection",
+      "Smog Check station",
+      "This visit",
+    ][i],
+  }));
+  const fmt = (d: Date) => d.toISOString().slice(0, 10);
+  const row = (label: string, value: string, ok = true) =>
+    `<tr><th>${escapeHtml(label)}</th><td class="${ok ? "ok" : "warn"}">${escapeHtml(value)}</td></tr>`;
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>AutoCheck SAMPLE ${escapeHtml(c.vin)}</title>
+<style>
+body{font-family:Arial,Helvetica,sans-serif;color:#111;margin:32px;max-width:760px}
+.banner{background:#b91c1c;color:#fff;font-weight:700;padding:10px 14px;text-align:center;letter-spacing:.04em}
+h1{font-size:22px;margin:18px 0 4px}h2{font-size:15px;margin:22px 0 6px;border-bottom:2px solid #111;padding-bottom:4px}
+table{width:100%;border-collapse:collapse;font-size:14px}th,td{text-align:left;padding:6px 8px;border-bottom:1px solid #ddd}
+th{width:45%;font-weight:600}.ok{color:#166534}.warn{color:#b45309}.score{font-size:40px;font-weight:700}
+.muted{color:#555;font-size:12px}.wm{position:fixed;top:40%;left:0;right:0;text-align:center;font-size:96px;color:rgba(185,28,28,.08);transform:rotate(-20deg);pointer-events:none}
+@media print{body{margin:12mm}}
+</style></head><body>
+<div class="wm">SAMPLE</div>
+<div class="banner">SAMPLE REPORT &middot; SANDBOX &middot; NOT EXPERIAN DATA</div>
+<h1>Vehicle History Report</h1>
+<p class="muted">Format preview of the AutoCheck report StarKeeper will print once Experian access is approved.</p>
+<h2>Vehicle</h2><table>
+${row("VIN", c.vin)}${row("Year / Make / Model", [c.year, c.make, c.model].filter(Boolean).join(" ") || "Unknown")}
+</table>
+<h2>Summary</h2><table>
+<tr><th>Score (sample)</th><td><span class="score">${score}</span></td></tr>
+${row("Owners", String(owners))}
+${row("Accidents reported", "None in sample")}
+${row("Title brands (salvage, flood, lemon)", "None in sample")}
+${row("Odometer problems", "None in sample")}
+</table>
+<h2>Odometer readings (sample)</h2><table>
+<tr><th>Year</th><td><b>Miles</b> &middot; source</td></tr>
+${readings.map((r) => `<tr><th>${r.year}</th><td>${r.miles.toLocaleString("en-US")} &middot; ${escapeHtml(r.source)}</td></tr>`).join("")}
+</table>
+<h2>Provided to</h2><table>
+${row("Customer (requested the report)", c.consentName)}
+${row("Shop", c.shopName)}
+${row("Run by", c.ranBy)}
+${row("Run on", fmt(c.createdAt))}
+${row("Deleted from StarKeeper on", fmt(c.expiresAt))}
+</table>
+<p class="muted">Only the VIN is sent to the report provider. No driver or owner personal information is requested.
+This report is guidance for the customer. It is not a Smog Check result.</p>
+</body></html>`;
+}
+
+function localReportDir(): string {
+  return path.join(process.cwd(), ".data", "reports");
+}
+
+/** US object storage. Local disk only outside production when no Blob token is set (dev / demo). */
+async function storeReportHtml(key: string, html: string): Promise<string> {
+  if (process.env.BLOB_READ_WRITE_TOKEN?.trim()) {
+    const blob = await blobPut(`vehicle-reports/${key}.html`, html, {
+      access: "public",
+      addRandomSuffix: true,
+      contentType: "text/html; charset=utf-8",
+    });
+    return blob.url;
+  }
+  if (process.env.VERCEL_ENV === "production")
+    throw new Error("Report storage is not configured.");
+  fs.mkdirSync(localReportDir(), { recursive: true });
+  const file = `${key}-${crypto.randomBytes(8).toString("hex")}.html`;
+  fs.writeFileSync(path.join(localReportDir(), file), html, "utf8");
+  return `local:${file}`;
+}
+
+async function loadReportHtml(ref: string): Promise<string | null> {
+  if (ref.startsWith("local:")) {
+    const file = path.join(localReportDir(), path.basename(ref.slice(6)));
+    return fs.existsSync(file) ? fs.readFileSync(file, "utf8") : null;
+  }
+  const response = await fetch(ref);
+  return response.ok ? await response.text() : null;
+}
+
+async function deleteReportHtml(ref: string): Promise<void> {
+  if (ref.startsWith("local:")) {
+    fs.rmSync(path.join(localReportDir(), path.basename(ref.slice(6))), {
+      force: true,
+    });
+    return;
+  }
+  await blobDel(ref);
+}
+
+/** Deletes report content past its retention date. Keeps the audit row (VIN, who, when). */
+export async function purgeExpiredVehicleReports(): Promise<number> {
+  const [rows] = await getPool().query<RowDataPacket[]>(
+    `SELECT id, tenant_id, storage_ref FROM vehicle_reports
+      WHERE status = 'ready' AND expires_at <= UTC_TIMESTAMP() ORDER BY id LIMIT 500`,
+  );
+  let purged = 0;
+  for (const row of rows) {
+    try {
+      if (row.storage_ref) await deleteReportHtml(String(row.storage_ref));
+      await getPool().query(
+        "UPDATE vehicle_reports SET status = 'purged', storage_ref = NULL, purged_at = UTC_TIMESTAMP() WHERE id = ?",
+        [row.id],
+      );
+      await writeAudit(
+        Number(row.tenant_id),
+        null,
+        "vehicle_report.purge",
+        "vehicle_report",
+        Number(row.id),
+      );
+      purged++;
+    } catch (error) {
+      console.error(
+        "[reports] purge failed:",
+        row.id,
+        error instanceof Error ? error.message : error,
+      );
+    }
+  }
+  return purged;
 }
 
 function allowedOrigin(
@@ -1362,7 +1539,9 @@ function allowedOrigin(
   return cb(
     null,
     allow.has(origin) ||
-      /^https:\/\/starkeeper(-[a-z0-9]+)?-alex-gomez-s-dislabs\.vercel\.app$/.test(origin),
+      /^https:\/\/starkeeper(-[a-z0-9]+)?-alex-gomez-s-dislabs\.vercel\.app$/.test(
+        origin,
+      ),
   );
 }
 
@@ -1396,12 +1575,9 @@ function buildApp(): Express {
     const email = parsed.data.email.toLowerCase();
     try {
       if (await overLimit("otp_request", email, 5, 60)) {
-        return res
-          .status(429)
-          .json({
-            error:
-              "Too many sign-in attempts. Wait a few minutes and try again.",
-          });
+        return res.status(429).json({
+          error: "Too many sign-in attempts. Wait a few minutes and try again.",
+        });
       }
       await recordAttempt("otp_request", email);
       const [users] = await getPool().query<RowDataPacket[]>(
@@ -1447,11 +1623,9 @@ function buildApp(): Express {
     const code = parsed.data.code;
     try {
       if (await overLimit("otp_fail", email, 10, 60)) {
-        return res
-          .status(429)
-          .json({
-            error: "Too many tries. Wait an hour and request a new code.",
-          });
+        return res.status(429).json({
+          error: "Too many tries. Wait an hour and request a new code.",
+        });
       }
       const [otps] = await getPool().query<RowDataPacket[]>(
         `SELECT * FROM otp_codes
@@ -1555,12 +1729,10 @@ function buildApp(): Express {
     requireAuth,
     async (req: AuthedRequest, res) => {
       if (req.bearer && (await consoleIsLocked(req.bearer))) {
-        return res
-          .status(423)
-          .json({
-            error: "Enter a PIN to open the counter.",
-            code: "console_locked",
-          });
+        return res.status(423).json({
+          error: "Enter a PIN to open the counter.",
+          code: "console_locked",
+        });
       }
       const parsed = z
         .object({ tenantId: z.number().int().positive() })
@@ -2082,12 +2254,10 @@ function buildApp(): Express {
         !platform &&
         (!role || !SIGNOFF_ROLES.includes(role))
       ) {
-        return res
-          .status(403)
-          .json({
-            error:
-              "An owner or manager must sign off before this visit is complete.",
-          });
+        return res.status(403).json({
+          error:
+            "An owner or manager must sign off before this visit is complete.",
+        });
       }
       if (
         status &&
@@ -2149,11 +2319,9 @@ function buildApp(): Express {
             );
             if (Number(shop[0]?.enforce_close) === 1) {
               await conn.rollback();
-              return res
-                .status(400)
-                .json({
-                  error: "A fail needs the reason and the retest day and time.",
-                });
+              return res.status(400).json({
+                error: "A fail needs the reason and the retest day and time.",
+              });
             }
           }
           await conn.query(
@@ -2441,11 +2609,9 @@ function buildApp(): Express {
           !body.starDestinationTenantId
         ) {
           await conn.rollback();
-          return res
-            .status(400)
-            .json({
-              error: "Choose the STAR station this car will be driven to.",
-            });
+          return res.status(400).json({
+            error: "Choose the STAR station this car will be driven to.",
+          });
         }
         const [visit] = await conn.query<ResultSetHeader>(
           `INSERT INTO visits (
@@ -2720,7 +2886,13 @@ function buildApp(): Express {
           lines: z
             .array(
               z.object({
-                kind: z.enum(["smog", "certificate", "repair", "discount"]),
+                kind: z.enum([
+                  "smog",
+                  "certificate",
+                  "repair",
+                  "discount",
+                  "vehicle_report",
+                ]),
                 description: z.string().trim().max(160).optional(),
                 amountCents: z.number().int().max(10_000_000),
               }),
@@ -2861,12 +3033,10 @@ function buildApp(): Express {
             }
           }
         }
-        res
-          .status(needsApproval ? 202 : 201)
-          .json({
-            id: result.insertId,
-            approval: needsApproval ? "pending" : "none",
-          });
+        res.status(needsApproval ? 202 : 201).json({
+          id: result.insertId,
+          approval: needsApproval ? "pending" : "none",
+        });
       } catch (error) {
         const mapped = friendlyDbError(error);
         res.status(mapped.status).json({ error: mapped.error });
@@ -3128,12 +3298,10 @@ function buildApp(): Express {
         })
         .safeParse(req.body);
       if (!parsed.success) {
-        return res
-          .status(400)
-          .json({
-            error:
-              "Enter the plate, station type, due date, and amount from the notice.",
-          });
+        return res.status(400).json({
+          error:
+            "Enter the plate, station type, due date, and amount from the notice.",
+        });
       }
       const actor = actingUserId(req);
       if (typeof actor !== "number")
@@ -3594,12 +3762,10 @@ function buildApp(): Express {
     requireAuth,
     async (req: AuthedRequest, res) => {
       if (req.bearer && (await consoleIsLocked(req.bearer))) {
-        return res
-          .status(423)
-          .json({
-            error: "Enter a PIN to open the counter.",
-            code: "console_locked",
-          });
+        return res.status(423).json({
+          error: "Enter a PIN to open the counter.",
+          code: "console_locked",
+        });
       }
       const parsed = z
         .object({
@@ -3663,12 +3829,10 @@ function buildApp(): Express {
         (await overLimit("pin_fail", sessionKey, 5, 15)) ||
         (await overLimit("pin_fail_shop", shopKey, 30, 15))
       ) {
-        return res
-          .status(429)
-          .json({
-            error: "Too many PIN tries. Wait 15 minutes and try again.",
-            code: "pin_locked",
-          });
+        return res.status(429).json({
+          error: "Too many PIN tries. Wait 15 minutes and try again.",
+          code: "pin_locked",
+        });
       }
       const [rows] = await getPool().query<RowDataPacket[]>(
         `SELECT u.id, u.first_name, u.last_name, m.pin_hash, m.pin_salt, m.role
@@ -4487,6 +4651,179 @@ function buildApp(): Express {
     }
     res.json({ ok: true, due: rows.length, sent, skipped });
   };
+  app.get(
+    "/api/admin/visits/:id/vehicle-reports",
+    requireAuth,
+    requireTenant(READ_ROLES),
+    async (req: AuthedRequest, res) => {
+      const [rows] = await getPool().query<RowDataPacket[]>(
+        `SELECT r.id, r.mode, r.vin, r.consent_name, r.status, r.expires_at, r.created_at,
+                u.first_name, u.last_name
+           FROM vehicle_reports r LEFT JOIN users u ON u.id = r.user_id
+          WHERE r.tenant_id = ? AND r.visit_id = ? ORDER BY r.id DESC`,
+        [tenantId(req), qstr(req.params.id)],
+      );
+      res.json({
+        data: rows,
+        mode: autoCheckMode(),
+        retentionDays: VEHICLE_REPORT_RETENTION_DAYS,
+      });
+    },
+  );
+
+  app.post(
+    "/api/admin/visits/:id/vehicle-reports",
+    requireAuth,
+    requireTenant(FLOOR_WRITE),
+    async (req: AuthedRequest, res) => {
+      const parsed = z
+        .object({
+          consentName: z.string().trim().min(2).max(120),
+          consent: z.literal(true),
+        })
+        .safeParse(req.body);
+      if (!parsed.success)
+        return res
+          .status(400)
+          .json({
+            error:
+              "The customer must ask for the report. Enter their name and confirm.",
+          });
+      const actor = await resolveActor(req);
+      if (!isActor(actor))
+        return res
+          .status(actor.status)
+          .json({ error: actor.error, code: actor.code });
+      const [visits] = await getPool().query<RowDataPacket[]>(
+        `SELECT v.id, v.odometer, ve.vin, ve.model_year, ve.make, ve.model, t.name AS shop_name
+           FROM visits v JOIN vehicles ve ON ve.id = v.vehicle_id JOIN tenants t ON t.id = v.tenant_id
+          WHERE v.id = ? AND v.tenant_id = ? LIMIT 1`,
+        [qstr(req.params.id), tenantId(req)],
+      );
+      const visit = visits[0];
+      if (!visit) return res.status(404).json({ error: "Visit not found." });
+      const vin = String(visit.vin || "").toUpperCase();
+      if (!/^[A-HJ-NPR-Z0-9]{17}$/.test(vin))
+        return res
+          .status(400)
+          .json({ error: "This visit has no valid 17-character VIN." });
+      const mode = autoCheckMode();
+      if (mode === "live")
+        return res
+          .status(503)
+          .json({
+            error:
+              "AutoCheck is not connected yet. Ask the owner to finish the Experian setup.",
+          });
+      const [people] = await getPool().query<RowDataPacket[]>(
+        "SELECT first_name, last_name FROM users WHERE id = ? LIMIT 1",
+        [actor.id],
+      );
+      const createdAt = new Date();
+      const expiresAt = new Date(
+        createdAt.getTime() + VEHICLE_REPORT_RETENTION_DAYS * 86_400_000,
+      );
+      try {
+        const html = sampleAutoCheckHtml({
+          vin,
+          year: visit.model_year ? Number(visit.model_year) : null,
+          make: String(visit.make || ""),
+          model: String(visit.model || ""),
+          odometer: visit.odometer ? Number(visit.odometer) : null,
+          shopName: String(visit.shop_name || ""),
+          consentName: parsed.data.consentName,
+          ranBy:
+            `${people[0]?.first_name ?? ""} ${people[0]?.last_name ?? ""}`.trim() ||
+            "Staff",
+          createdAt,
+          expiresAt,
+        });
+        const ref = await storeReportHtml(
+          `t${tenantId(req)}-v${visit.id}-${createdAt.getTime()}`,
+          html,
+        );
+        const [result] = await getPool().query<ResultSetHeader>(
+          `INSERT INTO vehicle_reports (tenant_id, visit_id, user_id, provider, mode, vin, consent_name, storage_ref, expires_at)
+           VALUES (?, ?, ?, 'autocheck', ?, ?, ?, ?, ?)`,
+          [
+            tenantId(req),
+            visit.id,
+            actor.id,
+            mode,
+            vin,
+            parsed.data.consentName,
+            ref,
+            expiresAt,
+          ],
+        );
+        await writeAudit(
+          tenantId(req),
+          actor.id,
+          "vehicle_report.create",
+          "vehicle_report",
+          result.insertId,
+          {
+            visitId: Number(visit.id),
+            vin,
+            mode,
+          },
+        );
+        res.status(201).json({ id: result.insertId, mode, expiresAt });
+      } catch (error) {
+        console.error(
+          "[reports] create failed:",
+          error instanceof Error ? error.message : error,
+        );
+        res
+          .status(502)
+          .json({ error: "The report could not be created. Try again." });
+      }
+    },
+  );
+
+  app.get(
+    "/api/admin/vehicle-reports/:id/html",
+    requireAuth,
+    requireTenant(READ_ROLES),
+    async (req: AuthedRequest, res) => {
+      const [rows] = await getPool().query<RowDataPacket[]>(
+        "SELECT id, storage_ref, status FROM vehicle_reports WHERE id = ? AND tenant_id = ? LIMIT 1",
+        [qstr(req.params.id), tenantId(req)],
+      );
+      const row = rows[0];
+      if (!row) return res.status(404).json({ error: "Report not found." });
+      if (row.status !== "ready" || !row.storage_ref)
+        return res
+          .status(410)
+          .json({ error: "This report was deleted after 90 days." });
+      const html = await loadReportHtml(String(row.storage_ref)).catch(
+        () => null,
+      );
+      if (!html)
+        return res
+          .status(410)
+          .json({ error: "This report is no longer available." });
+      await writeAudit(
+        tenantId(req),
+        Number(req.auth!.sub),
+        "vehicle_report.view",
+        "vehicle_report",
+        Number(row.id),
+      );
+      res.setHeader("Cache-Control", "no-store");
+      res.json({ html });
+    },
+  );
+
+  const purgeReports = async (req: Request, res: Response) => {
+    const secret = process.env.CRON_SECRET?.trim();
+    if (!secret || qstr(req.headers.authorization) !== `Bearer ${secret}`)
+      return res.status(401).json({ error: "Unauthorized." });
+    res.json({ ok: true, purged: await purgeExpiredVehicleReports() });
+  };
+  app.get("/api/cron/report-purge", purgeReports);
+  app.post("/api/cron/report-purge", purgeReports);
+
   app.get("/api/cron/reminders", sendDueReminders);
   app.post("/api/cron/reminders", sendDueReminders);
 

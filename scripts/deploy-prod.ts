@@ -587,6 +587,7 @@ const REQUIRED_PROD_ENV: Array<{ name: string; why: string; fix: string }> = [
   { name: "RESEND_API_KEY", why: "OTP sign-in codes and renewal reminder emails", fix: "Resend → API Keys → add to Vercel Production" },
   { name: "SMTP_FROM", why: "sender address for every email (verified Resend domain)", fix: 'Add SMTP_FROM, e.g. "StarKeeper <no-reply@disruptinglabs.com>"' },
   { name: "CRON_SECRET", why: "protects /api/cron/reminders (rejects every call without it)", fix: "Add CRON_SECRET (any long random string); Vercel sends it to crons" },
+  { name: "BLOB_READ_WRITE_TOKEN", why: "AutoCheck reports in US storage (Vercel Blob); without it report runs fail", fix: "Vercel → Storage → Create Blob store (iad1) → connect to this project" },
   { name: "PUBLIC_APP_URL", why: "absolute links in emails + CORS allowlist", fix: "Add PUBLIC_APP_URL=https://your-domain" },
 ];
 

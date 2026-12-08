@@ -167,6 +167,57 @@ export const lookupVin = createAsyncThunk(
   },
 );
 
+export type VehicleReportRow = {
+  id: number;
+  mode: "sandbox" | "live";
+  vin: string;
+  consent_name: string;
+  status: "ready" | "purged";
+  expires_at: string;
+  created_at: string;
+  first_name?: string | null;
+  last_name?: string | null;
+};
+
+export const fetchVehicleReports = createAsyncThunk(
+  "station/vehicleReports",
+  async (visitId: number, { rejectWithValue }) => {
+    try {
+      const { data } = await api.get(`/api/admin/visits/${visitId}/vehicle-reports`);
+      return data as { data: VehicleReportRow[]; mode: "sandbox" | "live"; retentionDays: number };
+    } catch (error) {
+      return rejectWithValue(formatAxiosError(error));
+    }
+  },
+);
+
+export const createVehicleReport = createAsyncThunk(
+  "station/vehicleReportCreate",
+  async (body: { visitId: number; consentName: string }, { rejectWithValue }) => {
+    try {
+      const { data } = await api.post(`/api/admin/visits/${body.visitId}/vehicle-reports`, {
+        consentName: body.consentName,
+        consent: true,
+      });
+      return data as { id: number; mode: string; expiresAt: string };
+    } catch (error) {
+      return rejectWithValue(formatAxiosError(error));
+    }
+  },
+);
+
+export const fetchVehicleReportHtml = createAsyncThunk(
+  "station/vehicleReportHtml",
+  async (id: number, { rejectWithValue }) => {
+    try {
+      const { data } = await api.get(`/api/admin/vehicle-reports/${id}/html`);
+      return String((data as { html: string }).html);
+    } catch (error) {
+      return rejectWithValue(formatAxiosError(error));
+    }
+  },
+);
+
 export const uploadVisitPhoto = createAsyncThunk(
   "station/photo",
   async (body: { visitId: number; kind: "plate" | "car" | "report"; dataUrl: string }, { rejectWithValue }) => {

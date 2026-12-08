@@ -210,8 +210,16 @@
       "sent_to_star": "Sent to a STAR station",
       "other": "Other"
     },
-    "steps": { "vehicle": "Vehicle", "history": "History", "photos": "Photos" },
-    "risk": { "low": "Low", "medium": "Medium", "high": "High" }
+    "steps": {
+      "vehicle": "Vehicle",
+      "history": "History",
+      "photos": "Photos"
+    },
+    "risk": {
+      "low": "Low",
+      "medium": "Medium",
+      "high": "High"
+    }
   },
   "estimator": {
     "title": "Smog fail-rate guidance",
@@ -389,5 +397,20 @@
     "discount": "Up to the amount charged",
     "plateLoose": "2 to 16 characters",
     "plateOptional": "Up to 16 characters"
+  },
+  "vehicleReport": {
+    "title": "AutoCheck vehicle history",
+    "sandbox": "Sandbox sample",
+    "lead": "Run only when the customer asks for it. StarKeeper sends the VIN only. The report is printed for this customer and deleted after 90 days.",
+    "customer": "Customer who asked for the report",
+    "consent": "The customer asked for this report and will receive the printed copy.",
+    "run": "Run and print report",
+    "print": "Print",
+    "ready": "Report ready. Printing now.",
+    "failed": "The report could not be created. Try again.",
+    "keptUntil": "kept until {{date}}",
+    "purged": "deleted after 90 days",
+    "amount": "AutoCheck report amount (optional)",
+    "line": "AutoCheck vehicle history report"
   }
 }

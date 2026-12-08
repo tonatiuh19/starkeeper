@@ -210,8 +210,16 @@
       "sent_to_star": "Enviado a una estación STAR",
       "other": "Otro"
     },
-    "steps": { "vehicle": "Vehículo", "history": "Historial", "photos": "Fotos" },
-    "risk": { "low": "Bajo", "medium": "Medio", "high": "Alto" }
+    "steps": {
+      "vehicle": "Vehículo",
+      "history": "Historial",
+      "photos": "Fotos"
+    },
+    "risk": {
+      "low": "Bajo",
+      "medium": "Medio",
+      "high": "Alto"
+    }
   },
   "estimator": {
     "title": "Orientación de falla de smog",
@@ -389,5 +397,20 @@
     "discount": "Hasta el monto cobrado",
     "plateLoose": "De 2 a 16 caracteres",
     "plateOptional": "Hasta 16 caracteres"
+  },
+  "vehicleReport": {
+    "title": "Historial del vehículo AutoCheck",
+    "sandbox": "Muestra de prueba",
+    "lead": "Úsalo solo cuando el cliente lo pida. StarKeeper envía solo el VIN. El reporte se imprime para este cliente y se borra después de 90 días.",
+    "customer": "Cliente que pidió el reporte",
+    "consent": "El cliente pidió este reporte y recibirá la copia impresa.",
+    "run": "Generar e imprimir reporte",
+    "print": "Imprimir",
+    "ready": "Reporte listo. Imprimiendo.",
+    "failed": "No se pudo crear el reporte. Intenta de nuevo.",
+    "keptUntil": "se guarda hasta {{date}}",
+    "purged": "borrado después de 90 días",
+    "amount": "Monto del reporte AutoCheck (opcional)",
+    "line": "Reporte de historial AutoCheck"
   }
 }

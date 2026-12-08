@@ -64,3 +64,4 @@ yarn.lock
 *.bak
 *.dump
 *.sql.gz
+.data/

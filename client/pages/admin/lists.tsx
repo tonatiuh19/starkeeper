@@ -13,6 +13,7 @@ import ResourcePage from "./ResourcePage";
 import { BusyDots, PanelCover } from "@/components/ui/busy";
 import { PinField } from "@/components/ui/pin-field";
 import WarnDialog from "@/components/ui/warn-dialog";
+import VehicleReportPanel from "@/components/station/VehicleReportPanel";
 
 type Row = Record<string, unknown>;
 
@@ -135,6 +136,7 @@ export function InspectionsPage() {
   const [payAmount, setPayAmount] = useState("");
   const [payDiscount, setPayDiscount] = useState("");
   const [payMethod, setPayMethod] = useState("cash");
+  const [payReport, setPayReport] = useState("");
   const [noticeDue, setNoticeDue] = useState("");
   const [noticeAmount, setNoticeAmount] = useState("");
   const [noticeKind, setNoticeKind] = useState("smog");
@@ -277,6 +279,11 @@ export function InspectionsPage() {
         <div className="grid gap-3 border-t border-border pt-4">
           <p className="text-sm text-muted-foreground">{t("inspection.notOfficial")}</p>
           {actions(row)}
+          <VehicleReportPanel
+            visitId={Number(row.id)}
+            customerName={`${text(row, "first_name")} ${text(row, "last_name")}`.trim()}
+            canRun={canRecord}
+          />
           {canRecord ? (
             <form
               className="grid gap-2 border-t border-border pt-3"
@@ -284,17 +291,24 @@ export function InspectionsPage() {
                 event.preventDefault();
                 const amountCents = Math.round(Number(payAmount || 0) * 100);
                 const discountCents = Math.round(Number(payDiscount || 0) * 100);
+                const reportCents = Math.round(Number(payReport || 0) * 100);
                 const result = await dispatch(
                   createRecord({
                     resource: "receipts",
-                    payload: discountCents > 0
+                    payload: discountCents > 0 || reportCents > 0
                       ? {
                           visitId: Number(row.id),
                           paymentMethod: payMethod,
+                          status: "issued",
                           memo: "Smog",
                           lines: [
                             { kind: "smog", description: "Smog", amountCents },
-                            { kind: "discount", description: "Discount", amountCents: -discountCents },
+                            ...(reportCents > 0
+                              ? [{ kind: "vehicle_report", description: t("vehicleReport.line"), amountCents: reportCents }]
+                              : []),
+                            ...(discountCents > 0
+                              ? [{ kind: "discount", description: "Discount", amountCents: -discountCents }]
+                              : []),
                           ],
                         }
                       : {
@@ -311,6 +325,7 @@ export function InspectionsPage() {
                   setFloorNote(approval === "pending" ? t("inspection.pendingPay") : t("inspection.paid"));
                   setPayAmount("");
                   setPayDiscount("");
+                  setPayReport("");
                 } else noteResult(result, t("inspection.payFailed"));
               }}
             >
@@ -337,6 +352,14 @@ export function InspectionsPage() {
                 />
                 <p className="field-hint">{t("hints.discount")}</p>
               </label>
+              <input
+                inputMode="decimal"
+                value={payReport}
+                onChange={(event) => setPayReport(event.target.value)}
+                placeholder={t("vehicleReport.amount")}
+                aria-label={t("vehicleReport.amount")}
+                className="h-12 border border-input bg-background px-3"
+              />
               <select value={payMethod} onChange={(event) => setPayMethod(event.target.value)} className="h-12 border border-input bg-background px-2">
                 <option value="cash">{t("inspection.cash")}</option>
                 <option value="card">{t("inspection.card")}</option>
