@@ -7,7 +7,15 @@ import { Button } from "@/components/ui/button";
 import { BusyDots, PanelCover } from "@/components/ui/busy";
 import WarnDialog from "@/components/ui/warn-dialog";
 import { useAppDispatch, useAppSelector } from "@/store/hooks";
-import { clearCheckIn, fetchSettings, fetchStarShops, lookupVin, recordNoSale, submitCheckIn, uploadVisitPhoto } from "@/store/slices/stationSlice";
+import {
+  clearCheckIn,
+  fetchSettings,
+  fetchStarShops,
+  lookupVin,
+  recordNoSale,
+  submitCheckIn,
+  uploadVisitPhoto,
+} from "@/store/slices/stationSlice";
 
 const empty = {
   plate: "",
@@ -41,18 +49,40 @@ export default function CheckIn() {
 function CheckInWizard() {
   const { t } = useTranslation();
   const dispatch = useAppDispatch();
-  const { checkInLoading, checkInResult, error, starShops, settings, openVisitId } = useAppSelector((s) => s.station);
+  const {
+    checkInLoading,
+    checkInResult,
+    error,
+    starShops,
+    settings,
+    openVisitId,
+  } = useAppSelector((s) => s.station);
   const nonStar = settings?.tenant?.shop_type === "non_star";
+  // Safety inspection wording: no BAR Smog Check history step, only title history.
+  const safetyMode = settings?.tenant?.service_mode === "safety";
   const [step, setStep] = useState(0);
-  const [lookup, setLookup] = useState<{ summary: string; starRequired: boolean; configured: boolean } | null>(null);
-  const [titleLookup, setTitleLookup] = useState<{ summary: string; configured: boolean } | null>(null);
-  const [pageTests, setPageTests] = useState<Array<{ result: "" | "pass" | "fail"; testDate: string }>>([{ result: "", testDate: "" }]);
+  const [lookup, setLookup] = useState<{
+    summary: string;
+    starRequired: boolean;
+    configured: boolean;
+  } | null>(null);
+  const [titleLookup, setTitleLookup] = useState<{
+    summary: string;
+    configured: boolean;
+  } | null>(null);
+  const [pageTests, setPageTests] = useState<
+    Array<{ result: "" | "pass" | "fail"; testDate: string }>
+  >([{ result: "", testDate: "" }]);
   const [starOnPage, setStarOnPage] = useState("");
   const [refereeOnPage, setRefereeOnPage] = useState("no");
   const [photos, setPhotos] = useState<{ plate?: string; car?: string }>({});
   const [warnNoSale, setWarnNoSale] = useState(false);
   const [closing, setClosing] = useState(false);
-  const [noSale, setNoSale] = useState<{ reason: string; note: string; returnOn?: string } | null>(null);
+  const [noSale, setNoSale] = useState<{
+    reason: string;
+    note: string;
+    returnOn?: string;
+  } | null>(null);
   const [localError, setLocalError] = useState("");
   const [looking, setLooking] = useState(false);
 
@@ -64,14 +94,27 @@ function CheckInWizard() {
   const form = useFormik({
     initialValues: empty,
     validationSchema: Yup.object({
-      plate: Yup.string().trim().matches(/^[A-Za-z0-9]{2,8}$/, t("checkIn.plateInvalid")).required(t("checkIn.plateInvalid")),
-      vin: Yup.string().trim().matches(/^[A-HJ-NPR-Za-hj-npr-z0-9]{17}$/, t("checkIn.vinInvalid")).required(t("checkIn.vinInvalid")),
-      modelYear: Yup.number().integer().min(1975).max(new Date().getFullYear() + 1).required(t("checkIn.required")),
+      plate: Yup.string()
+        .trim()
+        .matches(/^[A-Za-z0-9]{2,8}$/, t("checkIn.plateInvalid"))
+        .required(t("checkIn.plateInvalid")),
+      vin: Yup.string()
+        .trim()
+        .matches(/^[A-HJ-NPR-Za-hj-npr-z0-9]{17}$/, t("checkIn.vinInvalid"))
+        .required(t("checkIn.vinInvalid")),
+      modelYear: Yup.number()
+        .integer()
+        .min(1975)
+        .max(new Date().getFullYear() + 1)
+        .required(t("checkIn.required")),
       make: Yup.string().trim().required(t("checkIn.required")),
       model: Yup.string().trim().required(t("checkIn.required")),
       firstName: Yup.string().trim().required(t("checkIn.required")),
       lastName: Yup.string().trim().required(t("checkIn.required")),
-      phone: Yup.string().trim().min(7, t("checkIn.required")).required(t("checkIn.required")),
+      phone: Yup.string()
+        .trim()
+        .min(7, t("checkIn.required"))
+        .required(t("checkIn.required")),
       email: Yup.string()
         .trim()
         .transform((value) => (value === "" ? undefined : value))
@@ -79,7 +122,9 @@ function CheckInWizard() {
         .optional(),
     }),
     onSubmit: async (values) => {
-      const amount = values.amountDue ? Math.round(Number(values.amountDue) * 100) : undefined;
+      const amount = values.amountDue
+        ? Math.round(Number(values.amountDue) * 100)
+        : undefined;
       const result = await dispatch(
         submitCheckIn({
           plate: values.plate.toUpperCase(),
@@ -97,7 +142,9 @@ function CheckInWizard() {
           dueOn: values.dueOn || undefined,
           amountDueCents: amount,
           renewalId: values.renewalId || undefined,
-          starDestinationTenantId: values.starDestinationTenantId ? Number(values.starDestinationTenantId) : undefined,
+          starDestinationTenantId: values.starDestinationTenantId
+            ? Number(values.starDestinationTenantId)
+            : undefined,
           customerTold: true,
         }),
       );
@@ -116,25 +163,41 @@ function CheckInWizard() {
     return (
       <div className="mx-auto min-w-0 max-w-xl border border-border bg-card p-6">
         <h1 className="text-2xl font-bold">{t("checkIn.saved")}</h1>
-        <p className="mt-2 text-sm text-muted-foreground">{t("checkIn.lead")}</p>
+        <p className="mt-2 text-sm text-muted-foreground">
+          {t("checkIn.lead")}
+        </p>
         <dl className="mt-6 grid gap-3 text-sm sm:grid-cols-2">
           <div>
             <dt className="text-muted-foreground">{t("estimator.rate")}</dt>
             <dd className="font-semibold">
-              {guidance.failRatePct == null ? t("estimator.notSubject") : `${guidance.failRatePct}%`}
+              {guidance.failRatePct == null
+                ? t("estimator.notSubject")
+                : `${guidance.failRatePct}%`}
             </dd>
           </div>
           <div>
             <dt className="text-muted-foreground">{t("estimator.risk")}</dt>
-            <dd className="font-semibold">{guidance.riskLevel ? t(`risk.${guidance.riskLevel}`) : "—"}</dd>
+            <dd className="font-semibold">
+              {guidance.riskLevel ? t(`risk.${guidance.riskLevel}`) : "—"}
+            </dd>
           </div>
           <div>
-            <dt className="text-muted-foreground">{t("checkIn.counterRisk")}</dt>
-            <dd className="font-semibold">{t(`checkIn.risk.${checkInResult.drive?.counterRisk || "medium"}`)}</dd>
+            <dt className="text-muted-foreground">
+              {t("checkIn.counterRisk")}
+            </dt>
+            <dd className="font-semibold">
+              {t(
+                `checkIn.risk.${checkInResult.drive?.counterRisk || "medium"}`,
+              )}
+            </dd>
           </div>
         </dl>
         <p className="mt-4 text-sm text-muted-foreground">{guidance.note}</p>
-        {guidance.subject ? <p className="mt-2 text-sm text-muted-foreground">{t("estimator.exemptNote")}</p> : null}
+        {guidance.subject ? (
+          <p className="mt-2 text-sm text-muted-foreground">
+            {t("estimator.exemptNote")}
+          </p>
+        ) : null}
         <Button
           className="mt-6"
           onClick={() => {
@@ -152,9 +215,17 @@ function CheckInWizard() {
     );
   }
 
-  const field = (name: keyof typeof empty, label: string, extra?: Record<string, string>, hint?: string) => (
+  const field = (
+    name: keyof typeof empty,
+    label: string,
+    extra?: Record<string, string>,
+    hint?: string,
+  ) => (
     <div className="field-hint-wrap grid min-w-0 gap-1">
-      <label className="grid min-w-0 gap-1 text-sm font-semibold" htmlFor={name}>
+      <label
+        className="grid min-w-0 gap-1 text-sm font-semibold"
+        htmlFor={name}
+      >
         {label}
         <input
           id={name}
@@ -167,17 +238,27 @@ function CheckInWizard() {
           {...extra}
         />
         {form.touched[name] && form.errors[name] ? (
-          <span className="font-normal text-destructive">{form.errors[name]}</span>
+          <span className="font-normal text-destructive">
+            {form.errors[name]}
+          </span>
         ) : null}
       </label>
-      {hint ? <p id={`${name}-hint`} className="field-hint">{hint}</p> : null}
+      {hint ? (
+        <p id={`${name}-hint`} className="field-hint">
+          {hint}
+        </p>
+      ) : null}
     </div>
   );
 
   const readPhoto = (kind: "plate" | "car", file: File | undefined) => {
     if (!file) return;
     const reader = new FileReader();
-    reader.onload = () => setPhotos((current) => ({ ...current, [kind]: String(reader.result || "") }));
+    reader.onload = () =>
+      setPhotos((current) => ({
+        ...current,
+        [kind]: String(reader.result || ""),
+      }));
     reader.readAsDataURL(file);
   };
 
@@ -186,7 +267,14 @@ function CheckInWizard() {
       <PageFrame title={t("checkIn.title")} lead={t("checkIn.lead")} />
       <ol className="mb-4 flex min-w-0 flex-wrap gap-2 text-xs font-semibold uppercase tracking-wide">
         {steps.map((name, index) => (
-          <li key={name} className={index === step ? "bg-primary px-2 py-1 text-primary-foreground" : "bg-muted px-2 py-1 text-muted-foreground"}>
+          <li
+            key={name}
+            className={
+              index === step
+                ? "bg-primary px-2 py-1 text-primary-foreground"
+                : "bg-muted px-2 py-1 text-muted-foreground"
+            }
+          >
             {index + 1}. {t(`checkIn.steps.${name}`)}
           </li>
         ))}
@@ -198,16 +286,27 @@ function CheckInWizard() {
           setLocalError("");
           if (step === 0) {
             const errors = await form.validateForm();
-            form.setTouched({ plate: true, vin: true, modelYear: true, make: true, model: true, firstName: true, lastName: true, phone: true });
+            form.setTouched({
+              plate: true,
+              vin: true,
+              modelYear: true,
+              make: true,
+              model: true,
+              firstName: true,
+              lastName: true,
+              phone: true,
+            });
             if (Object.keys(errors).length) return;
             setLooking(true);
             const vin = form.values.vin.toUpperCase();
             const [looked, titled] = await Promise.all([
-              dispatch(lookupVin({ provider: "bar", vin })),
+              safetyMode
+                ? Promise.resolve(null)
+                : dispatch(lookupVin({ provider: "bar", vin })),
               dispatch(lookupVin({ provider: "vinaudit", vin })),
             ]);
             setLooking(false);
-            if (lookupVin.fulfilled.match(looked)) {
+            if (looked && lookupVin.fulfilled.match(looked)) {
               setLookup({
                 summary: looked.payload.summary,
                 starRequired: Boolean(looked.payload.program?.starRequired),
@@ -226,7 +325,12 @@ function CheckInWizard() {
             return;
           }
           if (step === 1) {
-            if (nonStar && (form.values.stationRequirement === "star" || lookup?.starRequired) && !form.values.starDestinationTenantId) {
+            if (
+              nonStar &&
+              (form.values.stationRequirement === "star" ||
+                lookup?.starRequired) &&
+              !form.values.starDestinationTenantId
+            ) {
               setLocalError(t("checkIn.chooseStar"));
               return;
             }
@@ -239,43 +343,89 @@ function CheckInWizard() {
       >
         {step === 0 ? (
           <div className="grid gap-4 sm:grid-cols-2">
-            <p className="sm:col-span-2 text-sm text-muted-foreground">{t("checkIn.vehicleHelp")}</p>
-            {field("plate", t("fields.plate"), { maxLength: "8" }, t("hints.plate"))}
+            <p className="sm:col-span-2 text-sm text-muted-foreground">
+              {t("checkIn.vehicleHelp")}
+            </p>
+            {field(
+              "plate",
+              t("fields.plate"),
+              { maxLength: "8" },
+              t("hints.plate"),
+            )}
             {field("vin", t("fields.vin"), { maxLength: "17" }, t("hints.vin"))}
-            {field("modelYear", t("fields.year"), { inputMode: "numeric" }, t("hints.year"))}
-            {field("odometer", t("fields.odometer"), { inputMode: "numeric" }, t("hints.odometer"))}
+            {field(
+              "modelYear",
+              t("fields.year"),
+              { inputMode: "numeric" },
+              t("hints.year"),
+            )}
+            {field(
+              "odometer",
+              t("fields.odometer"),
+              { inputMode: "numeric" },
+              t("hints.odometer"),
+            )}
             {field("make", t("fields.make"))}
             {field("model", t("fields.model"))}
             {field("bodyType", t("fields.body"))}
             {field("firstName", t("fields.firstName"))}
             {field("lastName", t("fields.lastName"))}
-            {field("phone", t("fields.phone"), { maxLength: "32" }, t("hints.phone"))}
+            {field(
+              "phone",
+              t("fields.phone"),
+              { maxLength: "32" },
+              t("hints.phone"),
+            )}
             {field("email", t("fields.email"), undefined, t("hints.email"))}
             <label className="grid gap-1 text-sm font-semibold">
               {t("fields.requirement")}
-              <select name="stationRequirement" value={form.values.stationRequirement} onChange={form.handleChange} className="h-12 border border-input bg-background px-2 font-normal">
+              <select
+                name="stationRequirement"
+                value={form.values.stationRequirement}
+                onChange={form.handleChange}
+                className="h-12 border border-input bg-background px-2 font-normal"
+              >
                 <option value="">{t("checkIn.unknownNotice")}</option>
                 <option value="smog">{t("status.smog")}</option>
                 <option value="star">{t("status.star")}</option>
               </select>
             </label>
             {field("dueOn", t("fields.due"), { type: "date" })}
-            {field("amountDue", t("fields.amountDue"), { inputMode: "decimal" }, t("hints.amount"))}
+            {field(
+              "amountDue",
+              t("fields.amountDue"),
+              { inputMode: "decimal" },
+              t("hints.amount"),
+            )}
             {field("renewalId", t("fields.renewalId"))}
           </div>
         ) : null}
         {step === 1 ? (
           <div className="grid gap-3">
-            <p className="text-sm text-muted-foreground">{t("checkIn.historyHelp")}</p>
-            <p className="border border-border bg-background p-3 text-sm">{lookup?.summary || t("checkIn.lookupPending")}</p>
+            <p className="text-sm text-muted-foreground">
+              {t("checkIn.historyHelp")}
+            </p>
+            {safetyMode ? null : (
+              <p className="border border-border bg-background p-3 text-sm">
+                {lookup?.summary || t("checkIn.lookupPending")}
+              </p>
+            )}
             <div className="grid gap-1 border border-border bg-background p-3">
-              <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">{t("checkIn.titleHistory")}</p>
-              <p className="text-sm">{titleLookup?.summary || t("checkIn.titlePending")}</p>
-              <p className="text-xs text-muted-foreground">{t("checkIn.titleGuidance")}</p>
+              <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                {t("checkIn.titleHistory")}
+              </p>
+              <p className="text-sm">
+                {titleLookup?.summary || t("checkIn.titlePending")}
+              </p>
+              <p className="text-xs text-muted-foreground">
+                {t("checkIn.titleGuidance")}
+              </p>
             </div>
-            {lookup && !lookup.configured ? (
+            {!safetyMode && lookup && !lookup.configured ? (
               <div className="grid min-w-0 gap-3 border border-border bg-background p-3">
-                <p className="text-sm text-muted-foreground">{t("checkIn.publicBar")}</p>
+                <p className="text-sm text-muted-foreground">
+                  {t("checkIn.publicBar")}
+                </p>
                 <a
                   href="https://www.bar.ca.gov/inspection"
                   target="_blank"
@@ -286,7 +436,11 @@ function CheckInWizard() {
                 </a>
                 <label className="grid gap-1 text-sm font-semibold">
                   {t("checkIn.starOnPage")}
-                  <select value={starOnPage} onChange={(event) => setStarOnPage(event.target.value)} className="h-12 border border-input bg-card px-2 font-normal">
+                  <select
+                    value={starOnPage}
+                    onChange={(event) => setStarOnPage(event.target.value)}
+                    className="h-12 border border-input bg-card px-2 font-normal"
+                  >
                     <option value="">{t("checkIn.pageChoose")}</option>
                     <option value="yes">{t("checkIn.pageYes")}</option>
                     <option value="no">{t("checkIn.pageNo")}</option>
@@ -294,13 +448,20 @@ function CheckInWizard() {
                 </label>
                 <label className="grid gap-1 text-sm font-semibold">
                   {t("checkIn.refereeOnPage")}
-                  <select value={refereeOnPage} onChange={(event) => setRefereeOnPage(event.target.value)} className="h-12 border border-input bg-card px-2 font-normal">
+                  <select
+                    value={refereeOnPage}
+                    onChange={(event) => setRefereeOnPage(event.target.value)}
+                    className="h-12 border border-input bg-card px-2 font-normal"
+                  >
                     <option value="no">{t("checkIn.pageNo")}</option>
                     <option value="yes">{t("checkIn.pageYes")}</option>
                   </select>
                 </label>
                 {pageTests.map((row, index) => (
-                  <div key={index} className="grid min-w-0 gap-3 sm:grid-cols-2">
+                  <div
+                    key={index}
+                    className="grid min-w-0 gap-3 sm:grid-cols-2"
+                  >
                     <label className="grid gap-1 text-sm font-semibold">
                       {t("checkIn.pageResult")}
                       <select
@@ -308,7 +469,13 @@ function CheckInWizard() {
                         onChange={(event) =>
                           setPageTests((current) =>
                             current.map((item, itemIndex) =>
-                              itemIndex === index ? { ...item, result: event.target.value as "" | "pass" | "fail" } : item,
+                              itemIndex === index
+                                ? {
+                                    ...item,
+                                    result: event.target.value as
+                                      "" | "pass" | "fail",
+                                  }
+                                : item,
                             ),
                           )
                         }
@@ -326,7 +493,11 @@ function CheckInWizard() {
                         value={row.testDate}
                         onChange={(event) =>
                           setPageTests((current) =>
-                            current.map((item, itemIndex) => (itemIndex === index ? { ...item, testDate: event.target.value } : item)),
+                            current.map((item, itemIndex) =>
+                              itemIndex === index
+                                ? { ...item, testDate: event.target.value }
+                                : item,
+                            ),
                           )
                         }
                         className="h-12 border border-input bg-card px-2 font-normal"
@@ -338,7 +509,12 @@ function CheckInWizard() {
                   <button
                     type="button"
                     className="h-12 border border-border bg-card px-3 text-sm font-semibold"
-                    onClick={() => setPageTests((current) => [...current, { result: "", testDate: "" }])}
+                    onClick={() =>
+                      setPageTests((current) => [
+                        ...current,
+                        { result: "", testDate: "" },
+                      ])
+                    }
                   >
                     {t("checkIn.addResult")}
                   </button>
@@ -353,22 +529,35 @@ function CheckInWizard() {
                     }
                     setLocalError("");
                     const tests = pageTests
-                      .filter((row) => row.result === "pass" || row.result === "fail")
-                      .map((row) => ({ result: row.result as "pass" | "fail", testDate: row.testDate || undefined }));
+                      .filter(
+                        (row) => row.result === "pass" || row.result === "fail",
+                      )
+                      .map((row) => ({
+                        result: row.result as "pass" | "fail",
+                        testDate: row.testDate || undefined,
+                      }));
                     const looked = await dispatch(
                       lookupVin({
                         provider: "bar",
                         vin: form.values.vin.toUpperCase(),
-                        manual: { starRequired: starOnPage === "yes", refereeDirected: refereeOnPage === "yes", tests },
+                        manual: {
+                          starRequired: starOnPage === "yes",
+                          refereeDirected: refereeOnPage === "yes",
+                          tests,
+                        },
                       }),
                     );
                     if (!lookupVin.fulfilled.match(looked)) {
-                      setLocalError(String(looked.payload || t("checkIn.lookupPending")));
+                      setLocalError(
+                        String(looked.payload || t("checkIn.lookupPending")),
+                      );
                       return;
                     }
                     setLookup({
                       summary: looked.payload.summary,
-                      starRequired: Boolean(looked.payload.program?.starRequired),
+                      starRequired: Boolean(
+                        looked.payload.program?.starRequired,
+                      ),
                       configured: looked.payload.configured,
                     });
                   }}
@@ -377,7 +566,9 @@ function CheckInWizard() {
                 </Button>
               </div>
             ) : null}
-            {nonStar && (lookup?.starRequired || form.values.stationRequirement === "star") ? (
+            {nonStar &&
+            (lookup?.starRequired ||
+              form.values.stationRequirement === "star") ? (
               <label className="grid gap-1 text-sm font-semibold">
                 {t("checkIn.driveTo")}
                 <select
@@ -396,43 +587,96 @@ function CheckInWizard() {
                 </select>
               </label>
             ) : null}
-            <p className="text-sm text-muted-foreground">{t("estimator.exemptNote")}</p>
+            <p className="text-sm text-muted-foreground">
+              {t("estimator.exemptNote")}
+            </p>
           </div>
         ) : null}
         {step === 2 ? (
           <div className="grid gap-4">
-            <p className="text-sm text-muted-foreground">{t("checkIn.photoHelp")}</p>
+            <p className="text-sm text-muted-foreground">
+              {t("checkIn.photoHelp")}
+            </p>
             <label className="grid gap-1 text-sm font-semibold">
               {t("checkIn.photoPlate")}
-              <input type="file" accept="image/*" capture="environment" onChange={(event) => readPhoto("plate", event.target.files?.[0])} />
+              <input
+                type="file"
+                accept="image/*"
+                capture="environment"
+                onChange={(event) =>
+                  readPhoto("plate", event.target.files?.[0])
+                }
+              />
             </label>
             <label className="grid gap-1 text-sm font-semibold">
               {t("checkIn.photoCar")}
-              <input type="file" accept="image/*" capture="environment" onChange={(event) => readPhoto("car", event.target.files?.[0])} />
+              <input
+                type="file"
+                accept="image/*"
+                capture="environment"
+                onChange={(event) => readPhoto("car", event.target.files?.[0])}
+              />
             </label>
           </div>
         ) : null}
-        <PanelCover show={checkInLoading || closing || looking} label={t("grid.saving")} />
-        {localError || error ? <p className="text-sm text-destructive">{localError || error}</p> : null}
+        <PanelCover
+          show={checkInLoading || closing || looking}
+          label={t("grid.saving")}
+        />
+        {localError || error ? (
+          <p className="text-sm text-destructive">{localError || error}</p>
+        ) : null}
         {openVisitId ? (
           <div className="grid gap-2 border border-destructive/40 bg-destructive/10 p-3">
             <p className="text-sm">{t("checkIn.openVisit")}</p>
             <label className="grid gap-1 text-sm font-semibold">
               {t("checkIn.noSaleReason")}
-              <select name="noSaleReason" className="h-11 border border-input bg-background px-2 font-normal" defaultValue="price">
-                {["price", "left", "not_ready", "return_later", "other_shop", "sent_to_star", "other"].map((reason) => (
-                  <option key={reason} value={reason}>{t(`checkIn.noSale.${reason}`)}</option>
+              <select
+                name="noSaleReason"
+                className="h-11 border border-input bg-background px-2 font-normal"
+                defaultValue="price"
+              >
+                {[
+                  "price",
+                  "left",
+                  "not_ready",
+                  "return_later",
+                  "other_shop",
+                  "sent_to_star",
+                  "other",
+                ].map((reason) => (
+                  <option key={reason} value={reason}>
+                    {t(`checkIn.noSale.${reason}`)}
+                  </option>
                 ))}
               </select>
             </label>
             <div className="field-hint-wrap grid gap-1">
-              <label className="grid gap-1 text-sm font-semibold" htmlFor="no-sale-note">
+              <label
+                className="grid gap-1 text-sm font-semibold"
+                htmlFor="no-sale-note"
+              >
                 {t("checkIn.noSaleNote")}
-                <textarea id="no-sale-note" name="noSaleNote" minLength={12} required placeholder={t("checkIn.noSaleNote")} aria-describedby="no-sale-note-hint" className="min-h-20 border border-input bg-background px-3 py-2 text-sm font-normal" />
+                <textarea
+                  id="no-sale-note"
+                  name="noSaleNote"
+                  minLength={12}
+                  required
+                  placeholder={t("checkIn.noSaleNote")}
+                  aria-describedby="no-sale-note-hint"
+                  className="min-h-20 border border-input bg-background px-3 py-2 text-sm font-normal"
+                />
               </label>
-              <p id="no-sale-note-hint" className="field-hint">{t("hints.note")}</p>
+              <p id="no-sale-note-hint" className="field-hint">
+                {t("hints.note")}
+              </p>
             </div>
-            <input name="noSaleReturn" type="date" aria-label={t("checkIn.returnOn")} className="h-11 border border-input bg-background px-2" />
+            <input
+              name="noSaleReturn"
+              type="date"
+              aria-label={t("checkIn.returnOn")}
+              className="h-11 border border-input bg-background px-2"
+            />
             <Button
               type="button"
               variant="outline"
@@ -466,12 +710,26 @@ function CheckInWizard() {
         ) : null}
         <div className="flex flex-wrap gap-2">
           {step > 0 ? (
-            <Button type="button" variant="outline" onClick={() => setStep((current) => current - 1)}>
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => setStep((current) => current - 1)}
+            >
               {t("checkIn.back")}
             </Button>
           ) : null}
-          <Button type="submit" className="relative h-12 overflow-hidden" disabled={checkInLoading || closing || looking}>
-            {looking || (step >= 2 && checkInLoading) ? <BusyDots label={t("grid.saving")} /> : step < 2 ? t("pin.continue") : t("checkIn.save")}
+          <Button
+            type="submit"
+            className="relative h-12 overflow-hidden"
+            disabled={checkInLoading || closing || looking}
+          >
+            {looking || (step >= 2 && checkInLoading) ? (
+              <BusyDots label={t("grid.saving")} />
+            ) : step < 2 ? (
+              t("pin.continue")
+            ) : (
+              t("checkIn.save")
+            )}
           </Button>
         </div>
       </form>
@@ -480,17 +738,21 @@ function CheckInWizard() {
         title={t("warn.noSaleTitle")}
         body={t("warn.noSaleBody")}
         busy={closing}
-        onCancel={() => { if (!closing) setWarnNoSale(false); }}
+        onCancel={() => {
+          if (!closing) setWarnNoSale(false);
+        }}
         onConfirm={() => {
           if (!noSale || !openVisitId) return;
           setClosing(true);
-          void dispatch(recordNoSale({ visitId: openVisitId, ...noSale })).then((result) => {
-            setClosing(false);
-            if (recordNoSale.fulfilled.match(result)) {
-              setWarnNoSale(false);
-              dispatch(clearCheckIn());
-            }
-          });
+          void dispatch(recordNoSale({ visitId: openVisitId, ...noSale })).then(
+            (result) => {
+              setClosing(false);
+              if (recordNoSale.fulfilled.match(result)) {
+                setWarnNoSale(false);
+                dispatch(clearCheckIn());
+              }
+            },
+          );
         }}
       />
     </div>

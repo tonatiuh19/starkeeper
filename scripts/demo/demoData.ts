@@ -39,7 +39,7 @@ async function main() {
     } else if (cmd === "seed") {
       await clean(conn);
       const [t] = await conn.query<mysql.ResultSetHeader>(
-        `INSERT INTO tenants (slug, name, status, timezone) VALUES (?, 'Demo Smog Station (sample)', 'active', 'America/Los_Angeles')`,
+        `INSERT INTO tenants (slug, name, status, timezone, service_mode) VALUES (?, 'Demo Inspection Station (sample)', 'active', 'America/Los_Angeles', 'safety')`,
         [DEMO_SLUG],
       );
       const [u] = await conn.query<mysql.ResultSetHeader>(

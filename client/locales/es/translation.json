@@ -247,7 +247,11 @@
       "visual": "Visual",
       "functional": "Funcional",
       "obd": "OBD",
-      "other": "Otro"
+      "other": "Otro",
+      "brakes": "Frenos",
+      "lamps": "Luces",
+      "tires": "Llantas",
+      "steering": "Dirección y suspensión"
     },
     "notOfficial": "Registro de la estación. No es un resultado oficial de BAR.",
     "takePayment": "Cobrar",
@@ -377,7 +381,10 @@
     "ard": "Número ARD",
     "limit": "Alerta de sin venta",
     "idle": "Minutos antes del bloqueo",
-    "save": "Guardar tienda"
+    "save": "Guardar tienda",
+    "serviceMode": "Texto de inspección",
+    "modeSmog": "Smog Check",
+    "modeSafety": "Inspección de seguridad vehicular"
   },
   "hints": {
     "pin": "De 4 a 6 dígitos",

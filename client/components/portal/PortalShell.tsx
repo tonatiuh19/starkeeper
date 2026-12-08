@@ -5,6 +5,7 @@ import { LogOut, Menu, MoreHorizontal, Users, X, type LucideIcon } from "lucide-
 import { useAppDispatch, useAppSelector } from "@/store/hooks";
 import { fetchMe, logout, switchTenant } from "@/store/slices/authSlice";
 import { fetchSettings } from "@/store/slices/stationSlice";
+import { applyServiceMode } from "@/i18n";
 import { api, consoleLock, pinStorage } from "@/lib/api";
 import { canSwitchShop, counterLive, effectiveRole, holdsShop, pathAllowed } from "@/lib/tabletRole";
 import TabletLock, { requestTabletLock } from "@/components/station/TabletLock";
@@ -48,6 +49,11 @@ export default function PortalShell({ nav, tabs, loginPath }: Props) {
   useEffect(() => {
     if (user && !locked) void dispatch(fetchSettings());
   }, [dispatch, locked, user]);
+
+  const mode = settings?.tenant?.service_mode === "safety" ? "safety" : "smog";
+  useEffect(() => {
+    applyServiceMode(user ? mode : "smog");
+  }, [mode, user]);
 
   useEffect(() => {
     if (!locked || !token) return;

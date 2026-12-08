@@ -1,5 +1,5 @@
 /**
- * Records the Experian walkthrough: Smog Check visit end to end + the AutoCheck (sandbox) report.
+ * Records the Experian walkthrough: vehicle safety inspection visit end to end + the AutoCheck (sandbox) report.
  * Needs `NOTIFY_SANDBOX=true npm run dev` running and `tsx scripts/demo/demoData.ts seed`.
  *   node scripts/demo/recordExperianDemo.mjs <outDir>
  * Output: <outDir>/starkeeper-autocheck-demo.mp4 (1920x1080, burned-in captions).
@@ -57,8 +57,8 @@ const slowType = async (locator, value) => {
 };
 
 // ── 0. Intro ────────────────────────────────────────────────────────────────
-await card("Smog Check visit + AutoCheck report", [
-  "How a California Smog Check station records a visit in StarKeeper",
+await card("Safety inspection visit + AutoCheck report", [
+  "How a vehicle inspection station records a safety inspection in StarKeeper",
   "How an AutoCheck vehicle history report would be requested and printed",
   "AutoCheck shown in <b>sandbox</b>: sample data, <b>not Experian data</b>",
   "Demo shop and customer are fictional",
@@ -93,7 +93,7 @@ await slowType(f("lastName"), "Sample");
 await slowType(f("phone"), "9095550142");
 await page.getByRole("button", { name: "Continue" }).click();
 await pause(3500);
-await caption("2 · HISTORY", "StarKeeper looks up this VIN's Smog Check history (BAR) and title history. Guidance for the bay, not a result.", 4200);
+await caption("2 · HISTORY", "StarKeeper shows title history for this VIN when it is connected. Guidance for the technician, not a result.", 4200);
 await page.getByRole("button", { name: "Continue" }).click();
 await pause(1500);
 await caption("2 · PHOTOS", "Optional plate and car photos show the vehicle was at the station.");
@@ -107,10 +107,10 @@ await page.waitForURL(/inspections/);
 await pause(2500);
 await page.getByRole("cell", { name: "8DEM123" }).first().click();
 await pause(2000);
-await caption("3 · RESULT", "After the test on the BAR analyzer, the technician records what the station saw.");
+await caption("3 · RESULT", "After checking brakes, lamps, tires and steering, the technician records the safety inspection result.");
 await page.getByRole("button", { name: "Pass", exact: true }).click();
 await pause(2500);
-await caption("3 · RESULT", "Recorded: Pass. This is the station record. The official result stays with BAR.", 3800);
+await caption("3 · RESULT", "Recorded: Pass. This is the station record, not an official certificate.", 3800);
 
 // ── 4. AutoCheck ────────────────────────────────────────────────────────────
 const panel = page.getByTestId("vehicle-report");
@@ -154,12 +154,12 @@ await slowType(page.getByLabel("AutoCheck report amount (optional)"), "24.95");
 await page.getByRole("button", { name: "Take payment" }).last().click();
 await page.getByText("Payment saved.").scrollIntoViewIfNeeded().catch(() => {});
 await pause(2500);
-await caption("5 · PAYMENT", "Receipt issued: Smog Check $59.95 + AutoCheck report $24.95.", 3800);
+await caption("5 · PAYMENT", "Receipt issued: Safety inspection $59.95 + AutoCheck report $24.95.", 3800);
 
 // ── 6. Sign off ─────────────────────────────────────────────────────────────
 await page.getByRole("button", { name: "Sign off" }).first().click();
 await pause(1500);
-await caption("6 · SIGN-OFF", "A person signs off the visit. Nothing is submitted to BAR or Experian automatically.", 3000);
+await caption("6 · SIGN-OFF", "A person signs off the visit. Nothing is sent to Experian or any agency automatically.", 3000);
 const confirm = page.getByRole("alertdialog").getByRole("button").last();
 await confirm.click();
 await pause(2500);

@@ -247,7 +247,11 @@
       "visual": "Visual",
       "functional": "Functional",
       "obd": "OBD",
-      "other": "Other"
+      "other": "Other",
+      "brakes": "Brakes",
+      "lamps": "Lamps and lighting",
+      "tires": "Tires",
+      "steering": "Steering and suspension"
     },
     "notOfficial": "Station record. Not an official BAR result.",
     "takePayment": "Take payment",
@@ -377,7 +381,10 @@
     "ard": "ARD number",
     "limit": "No-sale alert",
     "idle": "Minutes before the lock",
-    "save": "Save shop"
+    "save": "Save shop",
+    "serviceMode": "Inspection wording",
+    "modeSmog": "Smog Check",
+    "modeSafety": "Vehicle safety inspection"
   },
   "hints": {
     "pin": "4 to 6 digits",

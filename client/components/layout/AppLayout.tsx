@@ -160,8 +160,17 @@ export default function AppLayout() {
             </nav>
           </div>
           <div className="flex flex-col gap-2 border-t border-border pt-6 sm:flex-row sm:items-center sm:justify-between">
-            <p>StarKeeper: software for California Smog Check stations.</p>
-            <p>Official BAR results are only finalized through authorized workflows.</p>
+            {import.meta.env.VITE_PUBLIC_SERVICE_MODE === "safety" ? (
+              <>
+                <p>StarKeeper: software for vehicle inspection stations.</p>
+                <p>Official certificates are only issued through authorized workflows.</p>
+              </>
+            ) : (
+              <>
+                <p>StarKeeper: software for California Smog Check stations.</p>
+                <p>Official BAR results are only finalized through authorized workflows.</p>
+              </>
+            )}
           </div>
         </div>
       </footer>

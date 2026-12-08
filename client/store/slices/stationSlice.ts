@@ -101,7 +101,7 @@ export const verifyPin = createAsyncThunk("station/pin", async (pin: string, { r
 export const saveShop = createAsyncThunk(
   "station/shop",
   async (
-    body: { shopType: string; ardNumber: string; noSaleDailyLimit: number; idleLockMinutes?: number },
+    body: { shopType: string; ardNumber: string; noSaleDailyLimit: number; idleLockMinutes?: number; serviceMode?: "smog" | "safety" },
     { rejectWithValue },
   ) => {
     try {

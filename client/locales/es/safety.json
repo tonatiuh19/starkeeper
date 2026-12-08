@@ -1,0 +1,47 @@
+{
+  "login": {
+    "heroBody": "Registro, historial, guía, recibos y recordatorios para tu estación de inspección. Los resultados oficiales siguen necesitando a una persona."
+  },
+  "warn": {
+    "failBody": "Esto guarda la falla en la visita. No es un certificado oficial de inspección."
+  },
+  "checkIn": {
+    "lead": "Esto guarda la visita. No emite un certificado oficial.",
+    "historyHelp": "Esto consulta el historial público del vehículo para este VIN cuando la llave está conectada. Ayuda a decidir qué revisar. No es un resultado.",
+    "titleGuidance": "Marcas de título y salvamento de VinAudit. Solo guía. No es un resultado de inspección.",
+    "publicBar": "La llave del historial no está conectada. Abre la página pública, busca este VIN y escribe lo que muestra. Esa nota no es un resultado.",
+    "openBarPage": "Abrir la página pública del historial"
+  },
+  "estimator": {
+    "title": "Guía de inspección",
+    "lead": "Un promedio de la población por año de modelo. No es un resultado para este carro.",
+    "exemptNote": "Solo guía. El técnico decide qué revisar en cada vehículo."
+  },
+  "inspection": {
+    "lead": "Registra lo que la estación vio en la inspección de seguridad. La firma no emite un certificado oficial.",
+    "notOfficial": "Registro de la estación. No es un certificado oficial.",
+    "reasons": {
+      "brakes": "Frenos",
+      "lamps": "Luces",
+      "tires": "Llantas",
+      "steering": "Dirección y suspensión",
+      "other": "Otro"
+    }
+  },
+  "settings": {
+    "lead": "Identidad de la estación y las cifras publicadas cargadas como guía."
+  },
+  "status": {
+    "bar": "Historial del vehículo",
+    "smog_due": "Inspección pendiente",
+    "smog": "Estación de inspección de seguridad"
+  },
+  "day": {
+    "gapHelp": "Cada consulta del historial del vehículo debe pertenecer a una visita."
+  },
+  "shop": {
+    "serviceMode": "Texto de inspección",
+    "modeSmog": "Smog Check",
+    "modeSafety": "Inspección de seguridad vehicular"
+  }
+}

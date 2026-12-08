@@ -1,0 +1,47 @@
+{
+  "login": {
+    "heroBody": "Check-in, history, guidance, receipts, and reminders for your inspection station. Official results still need a person."
+  },
+  "warn": {
+    "failBody": "This stores the fail on the visit. It is not an official inspection certificate."
+  },
+  "checkIn": {
+    "lead": "This saves the visit. It does not issue an official certificate.",
+    "historyHelp": "This looks up the public vehicle history for this VIN when the key is connected. It helps decide what to check. It is not a result.",
+    "titleGuidance": "Title brands and salvage from VinAudit. Guidance only. Not an inspection result.",
+    "publicBar": "The history key is not connected. Open the public history page, look up this VIN, and type what the page shows. That note is not a test result.",
+    "openBarPage": "Open the public history page"
+  },
+  "estimator": {
+    "title": "Inspection guidance",
+    "lead": "A population average by model year. Not a result for this car.",
+    "exemptNote": "Guidance only. The technician decides what to check on each vehicle."
+  },
+  "inspection": {
+    "lead": "Record what the station saw during the safety inspection. Sign-off does not issue an official certificate.",
+    "notOfficial": "Station record. Not an official certificate.",
+    "reasons": {
+      "brakes": "Brakes",
+      "lamps": "Lamps and lighting",
+      "tires": "Tires",
+      "steering": "Steering and suspension",
+      "other": "Other"
+    }
+  },
+  "settings": {
+    "lead": "Station identity and the published figures loaded for guidance."
+  },
+  "status": {
+    "bar": "Vehicle history",
+    "smog_due": "Inspection due",
+    "smog": "Safety inspection station"
+  },
+  "day": {
+    "gapHelp": "Each vehicle history lookup should belong to a visit."
+  },
+  "shop": {
+    "serviceMode": "Inspection wording",
+    "modeSmog": "Smog Check",
+    "modeSafety": "Vehicle safety inspection"
+  }
+}

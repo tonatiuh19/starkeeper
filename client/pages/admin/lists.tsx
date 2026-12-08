@@ -130,7 +130,9 @@ export function InspectionsPage() {
   const saving = useAppSelector((state) => state.records.saving);
   const [reload, setReload] = useState(0);
   const [failFor, setFailFor] = useState<number | null>(null);
-  const [failReason, setFailReason] = useState("emissions");
+  const safetyMode = useAppSelector((state) => state.station.settings?.tenant?.service_mode === "safety");
+  const reasons = safetyMode ? ["brakes", "lamps", "tires", "steering", "other"] : ["emissions", "visual", "functional", "obd", "other"];
+  const [failReason, setFailReason] = useState("");
   const [retestAt, setRetestAt] = useState("");
   const [retestNotes, setRetestNotes] = useState("");
   const [payAmount, setPayAmount] = useState("");
@@ -180,8 +182,8 @@ export function InspectionsPage() {
             </Button>
             {failFor === id ? (
               <div className="grid min-w-0 gap-2 sm:grid-cols-2">
-                <select value={failReason} onChange={(event) => setFailReason(event.target.value)} className="h-10 border border-input bg-background px-2 text-sm">
-                  {["emissions", "visual", "functional", "obd", "other"].map((reason) => (
+                <select value={reasons.includes(failReason) ? failReason : reasons[0]} onChange={(event) => setFailReason(event.target.value)} className="h-10 border border-input bg-background px-2 text-sm">
+                  {reasons.map((reason) => (
                     <option key={reason} value={reason}>
                       {t(`inspection.reasons.${reason}`)}
                     </option>
@@ -241,7 +243,7 @@ export function InspectionsPage() {
   const confirmWarn = () => {
     if (!warn) return;
     if (warn.kind === "fail") {
-      void act(warn.id, { result: "fail", failReason, retestAt, retestNotes });
+      void act(warn.id, { result: "fail", failReason: reasons.includes(failReason) ? failReason : reasons[0], retestAt, retestNotes });
       return;
     }
     if (warn.kind === "abort") {
@@ -300,9 +302,9 @@ export function InspectionsPage() {
                           visitId: Number(row.id),
                           paymentMethod: payMethod,
                           status: "issued",
-                          memo: "Smog",
+                          memo: safetyMode ? "Safety inspection" : "Smog",
                           lines: [
-                            { kind: "smog", description: "Smog", amountCents },
+                            { kind: "smog", description: safetyMode ? "Safety inspection" : "Smog", amountCents },
                             ...(reportCents > 0
                               ? [{ kind: "vehicle_report", description: t("vehicleReport.line"), amountCents: reportCents }]
                               : []),
@@ -316,7 +318,7 @@ export function InspectionsPage() {
                           amountCents,
                           status: "issued",
                           paymentMethod: payMethod,
-                          memo: "Smog",
+                          memo: safetyMode ? "Safety inspection" : "Smog",
                         },
                   }),
                 );

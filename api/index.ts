@@ -1401,7 +1401,7 @@ export function sampleAutoCheckHtml(c: ReportContext): string {
     source: [
       "Dealer service",
       "State inspection",
-      "Smog Check station",
+      "Inspection station",
       "This visit",
     ][i],
   }));
@@ -1444,7 +1444,7 @@ ${row("Run on", fmt(c.createdAt))}
 ${row("Deleted from StarKeeper on", fmt(c.expiresAt))}
 </table>
 <p class="muted">Only the VIN is sent to the report provider. No driver or owner personal information is requested.
-This report is guidance for the customer. It is not a Smog Check result.</p>
+This report is guidance for the customer. It is not an inspection result.</p>
 </body></html>`;
 }
 
@@ -2217,7 +2217,7 @@ function buildApp(): Express {
             .optional(),
           result: z.enum(["pending", "pass", "fail", "aborted"]).optional(),
           failReason: z
-            .enum(["emissions", "visual", "functional", "obd", "other"])
+            .enum(["emissions", "visual", "functional", "obd", "other", "brakes", "lamps", "tires", "steering"])
             .optional(),
           retestAt: z
             .string()
@@ -4429,6 +4429,7 @@ function buildApp(): Express {
             .optional(),
           noSaleDailyLimit: z.number().int().min(1).max(50).optional(),
           idleLockMinutes: z.number().int().min(1).max(60).optional(),
+          serviceMode: z.enum(["smog", "safety"]).optional(),
         })
         .safeParse(req.body);
       if (!parsed.success)
@@ -4439,13 +4440,14 @@ function buildApp(): Express {
         : null;
       await getPool().query(
         `UPDATE tenants
-          SET shop_type = ?, ard_number = ?, bar_station_url = COALESCE(?, bar_station_url),
+          SET shop_type = ?, service_mode = COALESCE(?, service_mode), ard_number = ?, bar_station_url = COALESCE(?, bar_station_url),
               opens_at = COALESCE(?, opens_at), closes_at = COALESCE(?, closes_at),
               no_sale_daily_limit = COALESCE(?, no_sale_daily_limit),
               idle_lock_minutes = COALESCE(?, idle_lock_minutes)
         WHERE id = ?`,
         [
           parsed.data.shopType,
+          parsed.data.serviceMode ?? null,
           ard,
           url,
           parsed.data.opensAt ? `${parsed.data.opensAt}:00` : null,
@@ -4544,7 +4546,7 @@ function buildApp(): Express {
         "SELECT setting_key, setting_value FROM system_settings",
       );
       const [tenantRows] = await getPool().query<RowDataPacket[]>(
-        `SELECT id, slug, name, legal_name, timezone, status, shop_type, ard_number, bar_station_url,
+        `SELECT id, slug, name, legal_name, timezone, status, shop_type, service_mode, ard_number, bar_station_url,
               opens_at, closes_at, no_sale_daily_limit, enforce_close, idle_lock_minutes
          FROM tenants WHERE id = ? LIMIT 1`,
         [tenantId(req)],

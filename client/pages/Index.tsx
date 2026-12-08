@@ -16,6 +16,9 @@ import {
   Users,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
+
+/** VITE_PUBLIC_SERVICE_MODE=safety: vehicle safety inspection wording on the public site (temporary, AutoCheck approval). */
+const PUBLIC_SAFETY = import.meta.env.VITE_PUBLIC_SERVICE_MODE === "safety";
 import { buttonVariants } from "@/components/ui/button";
 
 const services = [
@@ -182,7 +185,7 @@ export default function Index() {
               className="animate-fade-up text-balance font-display text-4xl font-extrabold leading-[1.04] tracking-tight text-foreground sm:text-5xl lg:text-[4.25rem]"
               style={stagger(120)}
             >
-              Run your smog station with{" "}
+              Run your {PUBLIC_SAFETY ? "inspection station" : "smog station"} with{" "}
               <span className="animate-gradient-shift bg-[length:200%_200%] bg-gradient-to-r from-primary via-[hsl(26_55%_48%)] to-star bg-clip-text text-transparent">
                 less friction
               </span>{" "}
@@ -245,7 +248,7 @@ export default function Index() {
               Built to run the station, not just record it.
             </h2>
             <p className="mt-5 leading-relaxed text-muted-foreground">
-              Smog stations juggle regulated work, busy counters, and customers who want a fast answer.
+              {PUBLIC_SAFETY ? "Inspection stations" : "Smog stations"} juggle regulated work, busy counters, and customers who want a fast answer.
               StarKeeper gives your team one trustworthy system for all of it, so operations stay
               organized and every decision can be explained later.
             </p>

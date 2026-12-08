@@ -89,6 +89,7 @@ export default function Settings() {
           setShopSaving(true);
           const result = await dispatch(saveShop({
             shopType: String(data.get("shopType") || "star"),
+            serviceMode: String(data.get("serviceMode") || "smog") as "smog" | "safety",
             ardNumber: String(data.get("ard") || ""),
             noSaleDailyLimit: Number(data.get("limit") || 3),
             idleLockMinutes: Number(data.get("idle") || 5),
@@ -105,6 +106,13 @@ export default function Settings() {
           <select name="shopType" defaultValue={String(tenant?.shop_type || "star")} className="h-11 border border-input bg-background px-2 font-normal">
             <option value="star">{t("shop.star")}</option>
             <option value="non_star">{t("shop.nonStar")}</option>
+          </select>
+        </label>
+        <label className="grid gap-1 text-sm font-semibold">
+          {t("shop.serviceMode")}
+          <select name="serviceMode" defaultValue={String(tenant?.service_mode || "smog")} className="h-11 border border-input bg-background px-2 font-normal">
+            <option value="smog">{t("shop.modeSmog")}</option>
+            <option value="safety">{t("shop.modeSafety")}</option>
           </select>
         </label>
         <input name="ard" defaultValue={String(tenant?.ard_number || "")} placeholder={t("shop.ard")} className="h-11 border border-input bg-background px-3" />
