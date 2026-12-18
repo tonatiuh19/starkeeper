@@ -418,6 +418,47 @@
     "keptUntil": "kept until {{date}}",
     "purged": "deleted after 90 days",
     "amount": "AutoCheck report amount (optional)",
-    "line": "AutoCheck vehicle history report"
+    "line": "AutoCheck vehicle history report",
+    "runLive": "Pull AutoCheck report",
+    "started": "AutoCheck report requested. It usually takes 1 to 4 minutes. You can keep working.",
+    "readyLive": "AutoCheck report ready.",
+    "pending": "pulling the report",
+    "pendingEta_one": "pulling the report, about {{count}} minute",
+    "pendingEta_other": "pulling the report, about {{count}} minutes",
+    "view": "View",
+    "hide": "Hide",
+    "score": "AutoCheck score",
+    "scoreRange": "Similar vehicles {{low}} to {{high}}",
+    "lastOdometer": "Last reported odometer",
+    "flagsTitle": "Report checks",
+    "yes": "Yes",
+    "no": "No",
+    "notShown": "Not shown",
+    "flags": {
+      "titleBrandClean": "Clean title",
+      "accidentReported": "Accident reported",
+      "structuralDamage": "Structural damage",
+      "airbagDeployed": "Airbag deployed",
+      "odometerIssue": "Odometer issue",
+      "lienReported": "Lien reported",
+      "rentalUse": "Rental use",
+      "openRecall": "Open recall",
+      "buybackEligible": "Buyback protection"
+    },
+    "history_one": "History ({{count}} event)",
+    "history_other": "History ({{count}} events)",
+    "noEvents": "No history events on this report.",
+    "eventDate": "Date",
+    "eventLocation": "Location",
+    "eventOdometer": "Odometer",
+    "eventSource": "Source",
+    "eventDetails": "Details",
+    "errors": {
+      "noRecord": "AutoCheck has no record for this VIN.",
+      "waiting": "Waiting for the AutoCheck account to be signed in.",
+      "deadline": "The report could not be pulled within 24 hours. Try again.",
+      "cancelled": "Cancelled.",
+      "generic": "The report could not be pulled. Try again later."
+    }
   }
 }

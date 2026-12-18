@@ -1,18 +1,24 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import type { AutoCheckReport } from "@shared/api";
 import { useTranslation } from "react-i18next";
+import { Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { BusyDots } from "@/components/ui/busy";
 import { useAppDispatch } from "@/store/hooks";
 import {
   createVehicleReport,
+  fetchVehicleReport,
   fetchVehicleReportHtml,
   fetchVehicleReports,
   type VehicleReportRow,
 } from "@/store/slices/stationSlice";
+import { etaMinutes, hubErrorGroup } from "@/lib/autocheck";
+import AutoCheckResultCard from "./AutoCheckResultCard";
 
 type Props = { visitId: number; customerName: string; canRun: boolean };
 
-/** AutoCheck on a visit: the customer asks, staff confirm, StarKeeper sends the VIN only and prints the report. */
+/** AutoCheck on a visit: the customer asks, staff confirm, StarKeeper sends the VIN only and prints the report.
+ * Live reports come from the report hub in 1-4 minutes: the row shows pending with an ETA and polls until ready. */
 export default function VehicleReportPanel({
   visitId,
   customerName,
@@ -26,6 +32,89 @@ export default function VehicleReportPanel({
   const [consent, setConsent] = useState(false);
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState("");
+  const [openId, setOpenId] = useState<number | null>(null);
+  const [details, setDetails] = useState<
+    Record<number, AutoCheckReport | null>
+  >({});
+  const alive = useRef(true);
+
+  useEffect(() => {
+    alive.current = true;
+    return () => {
+      alive.current = false;
+    };
+  }, []);
+
+  const pendingIds = rows
+    .filter((row) => row.status === "pending")
+    .map((row) => row.id);
+  const pendingKey = pendingIds.join(",");
+
+  // Each check holds up to 20 s on the server, then we pause briefly and ask again.
+  useEffect(() => {
+    if (!pendingKey) return;
+    let stop = false;
+    const poll = async () => {
+      while (!stop && alive.current) {
+        for (const id of pendingKey.split(",").map(Number)) {
+          if (stop) return;
+          const result = await dispatch(fetchVehicleReport({ id, wait: 20 }));
+          if (stop || !alive.current) return;
+          if (fetchVehicleReport.fulfilled.match(result)) {
+            const { report, data } = result.payload;
+            setRows((current) =>
+              current.map((row) =>
+                row.id === id ? { ...row, ...report } : row,
+              ),
+            );
+            if (report.status === "ready") {
+              setDetails((current) => ({ ...current, [id]: data }));
+              setOpenId(id);
+              setNote(t("vehicleReport.readyLive"));
+            }
+            if (report.status !== "pending") return;
+          }
+        }
+        await new Promise((resolve) => setTimeout(resolve, 5_000));
+      }
+    };
+    void poll();
+    return () => {
+      stop = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pendingKey]);
+
+  const toggle = async (id: number) => {
+    if (openId === id) {
+      setOpenId(null);
+      return;
+    }
+    setOpenId(id);
+    if (details[id] !== undefined) return;
+    const result = await dispatch(fetchVehicleReport({ id }));
+    if (fetchVehicleReport.fulfilled.match(result))
+      setDetails((current) => ({ ...current, [id]: result.payload.data }));
+    else setNote(String(result.payload || t("vehicleReport.failed")));
+  };
+
+  const statusLine = (row: VehicleReportRow) => {
+    if (row.status === "ready")
+      return t("vehicleReport.keptUntil", {
+        date: String(row.expires_at).slice(0, 10),
+      });
+    if (row.status === "pending") {
+      if (hubErrorGroup(row.error_code) === "waiting")
+        return t("vehicleReport.errors.waiting");
+      const minutes = etaMinutes(row.eta_seconds);
+      return minutes
+        ? t("vehicleReport.pendingEta", { count: minutes })
+        : t("vehicleReport.pending");
+    }
+    if (row.status === "failed")
+      return t(`vehicleReport.errors.${hubErrorGroup(row.error_code)}`);
+    return t("vehicleReport.purged");
+  };
 
   const load = async () => {
     const result = await dispatch(fetchVehicleReports(visitId));
@@ -63,9 +152,22 @@ export default function VehicleReportPanel({
     setBusy(false);
     if (createVehicleReport.fulfilled.match(result)) {
       setConsent(false);
-      setNote(t("vehicleReport.ready"));
+      const created = result.payload;
+      if (created.mode === "sandbox") {
+        setNote(t("vehicleReport.ready"));
+        await load();
+        await print(created.id);
+        return;
+      }
+      setNote(
+        created.status === "failed"
+          ? t(`vehicleReport.errors.${hubErrorGroup(created.errorCode)}`)
+          : created.status === "ready"
+            ? t("vehicleReport.readyLive")
+            : t("vehicleReport.started"),
+      );
       await load();
-      await print(result.payload.id);
+      if (created.status === "ready") await toggle(created.id);
     } else setNote(String(result.payload || t("vehicleReport.failed")));
   };
 
@@ -84,27 +186,51 @@ export default function VehicleReportPanel({
       </div>
       <p className="text-sm text-muted-foreground">{t("vehicleReport.lead")}</p>
       {rows.map((row) => (
-        <div
-          key={row.id}
-          className="flex flex-wrap items-center justify-between gap-2 border border-border p-2 text-sm"
-        >
-          <span>
-            {row.consent_name} · {String(row.created_at).slice(0, 10)} ·{" "}
-            {row.status === "ready"
-              ? t("vehicleReport.keptUntil", {
-                  date: String(row.expires_at).slice(0, 10),
-                })
-              : t("vehicleReport.purged")}
-          </span>
-          {row.status === "ready" ? (
-            <Button
-              type="button"
-              variant="outline"
-              className="h-10"
-              onClick={() => void print(row.id)}
-            >
-              {t("vehicleReport.print")}
-            </Button>
+        <div key={row.id} className="grid gap-2">
+          <div className="flex flex-wrap items-center justify-between gap-2 border border-border p-2 text-sm">
+            <span className="flex min-w-0 items-center gap-2">
+              {row.status === "pending" ? (
+                <Loader2
+                  className="h-4 w-4 shrink-0 motion-safe:animate-spin"
+                  aria-hidden
+                />
+              ) : null}
+              <span
+                className="min-w-0 break-words"
+                role={row.status === "pending" ? "status" : undefined}
+              >
+                {row.consent_name} · {String(row.created_at).slice(0, 10)} ·{" "}
+                {statusLine(row)}
+              </span>
+            </span>
+            {row.status === "ready" ? (
+              <span className="flex gap-2">
+                {row.mode === "live" ? (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    className="h-10"
+                    aria-expanded={openId === row.id}
+                    onClick={() => void toggle(row.id)}
+                  >
+                    {openId === row.id
+                      ? t("vehicleReport.hide")
+                      : t("vehicleReport.view")}
+                  </Button>
+                ) : null}
+                <Button
+                  type="button"
+                  variant="outline"
+                  className="h-10"
+                  onClick={() => void print(row.id)}
+                >
+                  {t("vehicleReport.print")}
+                </Button>
+              </span>
+            ) : null}
+          </div>
+          {openId === row.id && details[row.id] ? (
+            <AutoCheckResultCard report={details[row.id] as AutoCheckReport} />
           ) : null}
         </div>
       ))}
@@ -137,6 +263,8 @@ export default function VehicleReportPanel({
           >
             {busy ? (
               <BusyDots label={t("grid.saving")} />
+            ) : mode === "live" ? (
+              t("vehicleReport.runLive")
             ) : (
               t("vehicleReport.run")
             )}

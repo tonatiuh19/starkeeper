@@ -1,6 +1,13 @@
 import { createAsyncThunk, createSlice } from "@reduxjs/toolkit";
 import axios from "axios";
-import type { DashboardSummary, FailEstimate, ReportSummary } from "@shared/api";
+import type {
+  DashboardSummary,
+  FailEstimate,
+  ReportSummary,
+  VehicleReportDetail,
+  VehicleReportRow,
+  VehicleReportStatus,
+} from "@shared/api";
 import { api, formatAxiosError, pinStorage } from "@/lib/api";
 
 type StationState = {
@@ -167,17 +174,7 @@ export const lookupVin = createAsyncThunk(
   },
 );
 
-export type VehicleReportRow = {
-  id: number;
-  mode: "sandbox" | "live";
-  vin: string;
-  consent_name: string;
-  status: "ready" | "purged";
-  expires_at: string;
-  created_at: string;
-  first_name?: string | null;
-  last_name?: string | null;
-};
+export type { VehicleReportRow, VehicleReportDetail };
 
 export const fetchVehicleReports = createAsyncThunk(
   "station/vehicleReports",
@@ -199,7 +196,30 @@ export const createVehicleReport = createAsyncThunk(
         consentName: body.consentName,
         consent: true,
       });
-      return data as { id: number; mode: string; expiresAt: string };
+      return data as {
+        id: number;
+        mode: "sandbox" | "live";
+        status: VehicleReportStatus;
+        etaSeconds?: number | null;
+        errorCode?: string | null;
+        expiresAt: string;
+      };
+    } catch (error) {
+      return rejectWithValue(formatAxiosError(error));
+    }
+  },
+);
+
+/** One status check. With wait, the API holds up to that many seconds for a pending hub job. */
+export const fetchVehicleReport = createAsyncThunk(
+  "station/vehicleReport",
+  async (body: { id: number; wait?: number }, { rejectWithValue }) => {
+    try {
+      const { data } = await api.get(`/api/admin/vehicle-reports/${body.id}`, {
+        params: body.wait ? { wait: body.wait } : undefined,
+        timeout: 45_000,
+      });
+      return data as VehicleReportDetail;
     } catch (error) {
       return rejectWithValue(formatAxiosError(error));
     }

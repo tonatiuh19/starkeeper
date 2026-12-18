@@ -27,6 +27,11 @@ import { Resend } from "resend";
 import { z } from "zod";
 import type {
   AuthUser,
+  AutoCheckReport,
+  AutoCheckScore,
+  AutoCheckVehicle,
+  HubJobStatus,
+  HubReportJob,
   DashboardSummary,
   FailEstimate,
   MembershipSummary,
@@ -1355,7 +1360,7 @@ export async function purgeTestFixtures(): Promise<{
 
 // ── AutoCheck vehicle history reports ────────────────────────────────────────
 // AUTOCHECK_MODE=sandbox (default) returns a watermarked SAMPLE report built locally.
-// AUTOCHECK_MODE=live is reserved for Experian's API once the contract and docs arrive.
+// AUTOCHECK_MODE=live pulls real reports through the Gomez Report Hub (see "Gomez Report Hub" below).
 // Report HTML lives in Vercel Blob (US, iad1). TiDB keeps only the VIN, consent and a pointer.
 
 export const VEHICLE_REPORT_RETENTION_DAYS = 90;
@@ -1452,25 +1457,33 @@ function localReportDir(): string {
   return path.join(process.cwd(), ".data", "reports");
 }
 
-/** US object storage. Local disk only outside production when no Blob token is set (dev / demo). */
-async function storeReportHtml(key: string, html: string): Promise<string> {
+/** US object storage. Local disk only outside production when no Blob token is set (dev / demo).
+ * Sandbox reports are HTML. Live (hub) reports are the AutoCheck JSON. */
+async function storeReportContent(
+  key: string,
+  content: string,
+  ext: "html" | "json" = "html",
+): Promise<string> {
   if (process.env.BLOB_READ_WRITE_TOKEN?.trim()) {
-    const blob = await blobPut(`vehicle-reports/${key}.html`, html, {
+    const blob = await blobPut(`vehicle-reports/${key}.${ext}`, content, {
       access: "public",
       addRandomSuffix: true,
-      contentType: "text/html; charset=utf-8",
+      contentType:
+        ext === "json"
+          ? "application/json; charset=utf-8"
+          : "text/html; charset=utf-8",
     });
     return blob.url;
   }
   if (process.env.VERCEL_ENV === "production")
     throw new Error("Report storage is not configured.");
   fs.mkdirSync(localReportDir(), { recursive: true });
-  const file = `${key}-${crypto.randomBytes(8).toString("hex")}.html`;
-  fs.writeFileSync(path.join(localReportDir(), file), html, "utf8");
+  const file = `${key}-${crypto.randomBytes(8).toString("hex")}.${ext}`;
+  fs.writeFileSync(path.join(localReportDir(), file), content, "utf8");
   return `local:${file}`;
 }
 
-async function loadReportHtml(ref: string): Promise<string | null> {
+async function loadReportContent(ref: string): Promise<string | null> {
   if (ref.startsWith("local:")) {
     const file = path.join(localReportDir(), path.basename(ref.slice(6)));
     return fs.existsSync(file) ? fs.readFileSync(file, "utf8") : null;
@@ -1479,7 +1492,7 @@ async function loadReportHtml(ref: string): Promise<string | null> {
   return response.ok ? await response.text() : null;
 }
 
-async function deleteReportHtml(ref: string): Promise<void> {
+async function deleteReportContent(ref: string): Promise<void> {
   if (ref.startsWith("local:")) {
     fs.rmSync(path.join(localReportDir(), path.basename(ref.slice(6))), {
       force: true,
@@ -1493,12 +1506,12 @@ async function deleteReportHtml(ref: string): Promise<void> {
 export async function purgeExpiredVehicleReports(): Promise<number> {
   const [rows] = await getPool().query<RowDataPacket[]>(
     `SELECT id, tenant_id, storage_ref FROM vehicle_reports
-      WHERE status = 'ready' AND expires_at <= UTC_TIMESTAMP() ORDER BY id LIMIT 500`,
+      WHERE status IN ('ready','pending','failed') AND expires_at <= UTC_TIMESTAMP() ORDER BY id LIMIT 500`,
   );
   let purged = 0;
   for (const row of rows) {
     try {
-      if (row.storage_ref) await deleteReportHtml(String(row.storage_ref));
+      if (row.storage_ref) await deleteReportContent(String(row.storage_ref));
       await getPool().query(
         "UPDATE vehicle_reports SET status = 'purged', storage_ref = NULL, purged_at = UTC_TIMESTAMP() WHERE id = ?",
         [row.id],
@@ -1520,6 +1533,438 @@ export async function purgeExpiredVehicleReports(): Promise<number> {
     }
   }
   return purged;
+}
+
+// ── Gomez Report Hub (AUTOCHECK_MODE=live) ──────────────────────────────────
+// Async: POST queues a job, an agent pulls AutoCheck in a browser (1-4 min), then the report is fetched.
+// A logged-out AutoCheck account makes the job wait (not fail) up to the hub's 24 h deadline.
+// Server only: the browser never talks to the hub and the key is never logged.
+
+const HUB_WAITING_CODES = new Set([
+  "login_required",
+  "mfa_required",
+  "captcha",
+  "session_expired",
+]);
+const HUB_NO_RECORD_CODES = new Set(["vin_not_found", "no_records"]);
+
+export class HubError extends Error {
+  constructor(
+    public status: number,
+    public code: string,
+    message: string,
+  ) {
+    super(message);
+    this.name = "HubError";
+  }
+}
+
+/** Null when no key. Under Vitest only a *.test host is allowed, so tests never reach the real hub. */
+export function hubConfig(): { base: string; key: string } | null {
+  const key = process.env.GOMEZ_HUB_API_KEY?.trim();
+  if (!key) return null;
+  let url: URL;
+  try {
+    url = new URL(
+      process.env.GOMEZ_HUB_URL?.trim() || "https://www.go-mez.com",
+    );
+  } catch {
+    return null;
+  }
+  if (process.env.VITEST === "true" && !url.hostname.endsWith(".test"))
+    return null;
+  return { base: `${url.origin}/api/hub/v1`, key };
+}
+
+function hubMaxAgeHours(): number {
+  const value = Number(process.env.GOMEZ_HUB_MAX_AGE_HOURS ?? 24);
+  return Number.isFinite(value)
+    ? Math.min(720, Math.max(1, Math.round(value)))
+    : 24;
+}
+
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+async function hubRequest<T>(
+  method: "GET" | "POST",
+  pathname: string,
+  options: {
+    body?: unknown;
+    idempotencyKey?: string;
+    timeoutMs?: number;
+    attempts?: number;
+  } = {},
+): Promise<{ status: number; body: T }> {
+  const config = hubConfig();
+  if (!config)
+    throw new HubError(
+      503,
+      "hub_not_configured",
+      "Report hub is not configured.",
+    );
+  const attempts = options.attempts ?? 3;
+  for (let attempt = 1; ; attempt++) {
+    let response: globalThis.Response;
+    try {
+      response = await fetch(`${config.base}${pathname}`, {
+        method,
+        headers: {
+          authorization: `Bearer ${config.key}`,
+          accept: "application/json",
+          ...(options.body !== undefined
+            ? { "content-type": "application/json" }
+            : {}),
+          ...(options.idempotencyKey
+            ? { "idempotency-key": options.idempotencyKey }
+            : {}),
+        },
+        body:
+          options.body === undefined ? undefined : JSON.stringify(options.body),
+        signal: AbortSignal.timeout(options.timeoutMs ?? 15_000),
+      });
+    } catch {
+      // Network error or timeout. A retried POST reuses its Idempotency-Key, so no duplicate job.
+      if (attempt < attempts) {
+        await sleep(400 * attempt);
+        continue;
+      }
+      throw new HubError(0, "network_error", "Report hub did not answer.");
+    }
+    if (response.status === 429 && attempt < attempts) {
+      const retryAfter = Number(response.headers.get("retry-after"));
+      await sleep(
+        Math.min(
+          Number.isFinite(retryAfter) && retryAfter >= 0
+            ? retryAfter * 1000
+            : 2000,
+          10_000,
+        ),
+      );
+      continue;
+    }
+    const body = (await response.json().catch(() => ({}))) as Record<
+      string,
+      unknown
+    >;
+    if (!response.ok)
+      throw new HubError(
+        response.status,
+        String(body.code || `http_${response.status}`),
+        String(body.error || `Report hub ${response.status}`),
+      );
+    return { status: response.status, body: body as T };
+  }
+}
+
+function toHubJob(raw: Record<string, unknown>): HubReportJob {
+  const num = (v: unknown) =>
+    v === null || v === undefined || !Number.isFinite(Number(v))
+      ? null
+      : Number(v);
+  const str = (v: unknown) =>
+    v === null || v === undefined || v === "" ? null : String(v);
+  return {
+    jobId: str(raw.jobId),
+    status: String(raw.status || "queued") as HubJobStatus,
+    attempts: num(raw.attempts),
+    errorCode: str(raw.errorCode),
+    errorMessage: str(raw.errorMessage),
+    reportId: str(raw.reportId),
+    queuePosition: num(raw.queuePosition),
+    etaSeconds: num(raw.etaSeconds),
+    merged: raw.merged === undefined ? null : Boolean(raw.merged),
+    reused: raw.reused === undefined ? null : Boolean(raw.reused),
+    requestedAt: str(raw.requestedAt),
+    claimedAt: str(raw.claimedAt),
+    completedAt: str(raw.completedAt),
+    deadlineAt: str(raw.deadlineAt),
+  };
+}
+
+export async function createHubReportJob(input: {
+  vin: string;
+  idempotencyKey: string;
+  externalRef?: string;
+  currentOdometer?: number | null;
+  maxAgeHours?: number;
+}): Promise<HubReportJob> {
+  const { body } = await hubRequest<Record<string, unknown>>(
+    "POST",
+    "/report-jobs",
+    {
+      idempotencyKey: input.idempotencyKey,
+      body: {
+        provider: "autocheck",
+        kind: "vehicle_history",
+        vin: input.vin,
+        ...(input.externalRef ? { externalRef: input.externalRef } : {}),
+        ...(input.currentOdometer && input.currentOdometer > 0
+          ? { currentOdometer: Math.round(input.currentOdometer) }
+          : {}),
+        maxAgeHours: input.maxAgeHours ?? hubMaxAgeHours(),
+      },
+    },
+  );
+  return toHubJob(body);
+}
+
+/** One long-poll. The hub answers as soon as the job changes, or after waitSeconds. */
+export async function getHubReportJob(
+  jobId: string,
+  waitSeconds = 0,
+): Promise<HubReportJob> {
+  const wait = Math.min(25, Math.max(0, Math.round(waitSeconds)));
+  const { body } = await hubRequest<Record<string, unknown>>(
+    "GET",
+    `/report-jobs/${encodeURIComponent(jobId)}${wait ? `?wait=${wait}` : ""}`,
+    { timeoutMs: (wait + 10) * 1000, attempts: 1 },
+  );
+  return toHubJob(body);
+}
+
+export async function getHubReport(reportId: string): Promise<AutoCheckReport> {
+  const { body } = await hubRequest<Record<string, unknown>>(
+    "GET",
+    `/reports/${encodeURIComponent(reportId)}`,
+    { timeoutMs: 20_000 },
+  );
+  return normalizeAutoCheckReport(body, reportId);
+}
+
+/** queued/claimed keep waiting (also while AutoCheck is signed out); completed needs a reportId. */
+export function hubJobOutcome(
+  job: Pick<HubReportJob, "status" | "errorCode" | "reportId">,
+): "pending" | "ready" | "failed" {
+  if (job.status === "queued" || job.status === "claimed") return "pending";
+  if (job.status === "completed") return job.reportId ? "ready" : "failed";
+  return "failed";
+}
+
+/** Staff-facing text for a hub error code. The console translates the same groups itself. */
+export function hubErrorMessage(code: string | null | undefined): string {
+  if (code && HUB_NO_RECORD_CODES.has(code))
+    return "AutoCheck has no record for this VIN.";
+  if (code && HUB_WAITING_CODES.has(code))
+    return "Waiting for the AutoCheck account to be signed in.";
+  if (code === "deadline_exceeded")
+    return "The report could not be pulled within 24 h. Try again.";
+  if (code === "cancelled") return "Cancelled.";
+  return "The report could not be pulled. Try again later.";
+}
+
+function asRecord(value: unknown): Record<string, unknown> | null {
+  return value && typeof value === "object" && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : null;
+}
+
+/** Every field nullable. Handles autocheck.vehicle_history.v1 and the older v0-draft shape. */
+export function normalizeAutoCheckReport(
+  raw: unknown,
+  fallbackId: string | null = null,
+): AutoCheckReport {
+  const r = asRecord(raw) ?? {};
+  const data = asRecord(r.data) ?? (r.vin || r.vehicle ? r : null);
+  const list = (v: unknown) =>
+    Array.isArray(v)
+      ? (v.filter((x) => asRecord(x)) as Record<string, unknown>[])
+      : null;
+  return {
+    reportId: r.reportId
+      ? String(r.reportId)
+      : r.id
+        ? String(r.id)
+        : fallbackId,
+    schemaVersion: r.schemaVersion ? String(r.schemaVersion) : null,
+    data: data
+      ? {
+          vin: data.vin ? String(data.vin) : null,
+          pulledAt: data.pulledAt ? String(data.pulledAt) : null,
+          reportDate: data.reportDate ? String(data.reportDate) : null,
+          noRecords:
+            typeof data.noRecords === "boolean" ? data.noRecords : null,
+          vehicle: asRecord(data.vehicle) as Partial<AutoCheckVehicle> | null,
+          score: asRecord(data.score) as Partial<AutoCheckScore> | null,
+          glance: asRecord(data.glance),
+          damage: asRecord(data.damage),
+          odometerChecks: asRecord(data.odometerChecks),
+          events: list(data.events),
+          inspections: list(data.inspections),
+          sections: asRecord(data.sections),
+        }
+      : null,
+    flags: asRecord(r.flags),
+    signals: asRecord(r.signals),
+  };
+}
+
+const yesNo = (value: unknown) =>
+  value === true ? "Yes" : value === false ? "No" : "Not shown";
+
+/** Printable copy of a live AutoCheck report for the customer who asked for it. */
+export function autoCheckReportHtml(
+  report: AutoCheckReport,
+  c: Pick<
+    ReportContext,
+    "vin" | "shopName" | "consentName" | "ranBy" | "createdAt" | "expiresAt"
+  >,
+): string {
+  const d = report.data;
+  const v = d?.vehicle ?? {};
+  const f = report.flags ?? {};
+  const fmt = (date: Date) => date.toISOString().slice(0, 10);
+  const cell = (value: unknown) =>
+    value === null || value === undefined || value === ""
+      ? "—"
+      : escapeHtml(String(value));
+  const row = (label: string, value: unknown) =>
+    `<tr><th>${escapeHtml(label)}</th><td>${cell(value)}</td></tr>`;
+  const score = f.score ?? d?.score?.value ?? null;
+  const low = f.scoreRange?.low ?? d?.score?.rangeLow ?? null;
+  const high = f.scoreRange?.high ?? d?.score?.rangeHigh ?? null;
+  const flagRows: [string, unknown][] = [
+    ["Title brand clean", f.titleBrandClean],
+    ["Accident reported", f.accidentReported],
+    ["Structural damage", f.structuralDamage],
+    ["Airbag deployed", f.airbagDeployed],
+    ["Odometer issue", f.odometerIssue],
+    ["Lien reported", f.lienReported],
+    ["Rental use", f.rentalUse],
+    ["Open recall", f.openRecall],
+    ["Buyback protection eligible", f.buybackEligible],
+  ];
+  const events = d?.events ?? [];
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>AutoCheck ${escapeHtml(c.vin)}</title>
+<style>
+body{font-family:Arial,Helvetica,sans-serif;color:#111;margin:32px;max-width:860px}
+h1{font-size:22px;margin:0 0 4px}h2{font-size:15px;margin:22px 0 6px;border-bottom:2px solid #111;padding-bottom:4px}
+table{width:100%;border-collapse:collapse;font-size:13px}th,td{text-align:left;padding:5px 8px;border-bottom:1px solid #ddd;vertical-align:top}
+th{width:40%;font-weight:600}.score{font-size:40px;font-weight:700}.muted{color:#555;font-size:12px}
+.events th{width:auto;background:#f3f3f3}
+@media print{body{margin:12mm}}
+</style></head><body>
+<h1>AutoCheck Vehicle History Report</h1>
+<p class="muted">VIN ${escapeHtml(c.vin)}${d?.reportDate ? ` &middot; report date ${escapeHtml(d.reportDate)}` : ""}</p>
+${d?.noRecords ? "<p><b>AutoCheck has no record for this VIN.</b></p>" : ""}
+<h2>Vehicle</h2><table>
+${row("Year / Make / Model", [v.year, v.make, v.model, v.trim].filter(Boolean).join(" ") || null)}
+${row("Description", v.description)}${row("Class", v.class)}${row("Country of assembly", v.countryOfAssembly)}
+${row("Estimated in service", v.estimatedInService)}${row("Vehicle use", v.vehicleUse)}
+${row("Last reported odometer", v.lastReportedOdometer)}
+</table>
+<h2>AutoCheck score</h2><table>
+<tr><th>Score</th><td><span class="score">${cell(score)}</span>${low !== null || high !== null ? ` &nbsp;similar vehicles ${cell(low)} to ${cell(high)}` : ""}</td></tr>
+${flagRows.map(([label, value]) => row(label, yesNo(value))).join("")}
+</table>
+${
+  events.length
+    ? `<h2>History (${events.length} events)</h2><table class="events"><tr><th>Date</th><th>Location</th><th>Odometer</th><th>Source</th><th>Details</th></tr>
+${events.map((e) => `<tr><td>${cell(e.date)}</td><td>${cell(e.location)}</td><td>${cell(e.odometer)}</td><td>${cell(e.source)}</td><td>${cell(e.details)}</td></tr>`).join("")}
+</table>`
+    : ""
+}
+<h2>Provided to</h2><table>
+${row("Customer (requested the report)", c.consentName)}
+${row("Shop", c.shopName)}
+${row("Run by", c.ranBy)}
+${row("Run on", fmt(c.createdAt))}
+${row("Deleted from StarKeeper on", fmt(c.expiresAt))}
+</table>
+<p class="muted">Only the VIN is sent to the report provider. No driver or owner personal information is requested.
+This report is guidance for the customer. It is not an inspection result.</p>
+</body></html>`;
+}
+
+/** Applies one hub check to a pending row. Safe when two tablets poll at once. */
+async function refreshVehicleReport(
+  row: RowDataPacket,
+  waitSeconds: number,
+): Promise<void> {
+  if (row.status !== "pending" || row.mode !== "live") return;
+  let reportId = row.hub_report_id ? String(row.hub_report_id) : "";
+  try {
+    if (!reportId) {
+      if (!row.hub_job_id) return;
+      const job = await getHubReportJob(String(row.hub_job_id), waitSeconds);
+      const outcome = hubJobOutcome(job);
+      if (outcome === "pending") {
+        await getPool().query(
+          `UPDATE vehicle_reports SET job_status = ?, error_code = ?, eta_seconds = ?
+            WHERE id = ? AND status = 'pending'`,
+          [job.status, job.errorCode, job.etaSeconds, row.id],
+        );
+        return;
+      }
+      if (outcome === "failed") {
+        await failVehicleReport(row, job.errorCode || job.status, job.status);
+        return;
+      }
+      reportId = String(job.reportId);
+    }
+    await completeVehicleReport(row, reportId);
+  } catch (error) {
+    if (error instanceof HubError && [404, 410].includes(error.status)) {
+      await failVehicleReport(
+        row,
+        error.code === "purged" ? "purged" : "not_found",
+        null,
+      );
+      return;
+    }
+    // Network trouble or 5xx: stay pending, the console asks again.
+    console.error(
+      "[reports] hub check failed:",
+      row.id,
+      error instanceof HubError
+        ? `${error.status} ${error.code}`
+        : error instanceof Error
+          ? error.message
+          : error,
+    );
+  }
+}
+
+async function failVehicleReport(
+  row: RowDataPacket,
+  code: string,
+  jobStatus: string | null,
+): Promise<void> {
+  const [result] = await getPool().query<ResultSetHeader>(
+    `UPDATE vehicle_reports SET status = 'failed', job_status = ?, error_code = ?, eta_seconds = NULL
+      WHERE id = ? AND status = 'pending'`,
+    [jobStatus, code.slice(0, 40), row.id],
+  );
+  if (result.affectedRows)
+    await writeAudit(
+      Number(row.tenant_id),
+      null,
+      "vehicle_report.failed",
+      "vehicle_report",
+      Number(row.id),
+      { errorCode: code },
+    );
+}
+
+async function completeVehicleReport(
+  row: RowDataPacket,
+  reportId: string,
+): Promise<void> {
+  const report = await getHubReport(reportId);
+  const ref = await storeReportContent(
+    `t${row.tenant_id}-v${row.visit_id}-r${row.id}`,
+    JSON.stringify(report),
+    "json",
+  );
+  const [result] = await getPool().query<ResultSetHeader>(
+    `UPDATE vehicle_reports
+        SET status = 'ready', storage_ref = ?, hub_report_id = ?, job_status = 'completed',
+            error_code = NULL, eta_seconds = NULL, completed_at = UTC_TIMESTAMP()
+      WHERE id = ? AND status = 'pending'`,
+    [ref, reportId.slice(0, 64), row.id],
+  );
+  // Another tablet stored it first: drop our copy.
+  if (!result.affectedRows)
+    await deleteReportContent(ref).catch(() => undefined);
 }
 
 function allowedOrigin(
@@ -4659,7 +5104,8 @@ function buildApp(): Express {
     requireTenant(READ_ROLES),
     async (req: AuthedRequest, res) => {
       const [rows] = await getPool().query<RowDataPacket[]>(
-        `SELECT r.id, r.mode, r.vin, r.consent_name, r.status, r.expires_at, r.created_at,
+        `SELECT r.id, r.mode, r.vin, r.consent_name, r.status, r.job_status, r.error_code,
+                r.eta_seconds, r.expires_at, r.created_at, r.completed_at,
                 u.first_name, u.last_name
            FROM vehicle_reports r LEFT JOIN users u ON u.id = r.user_id
           WHERE r.tenant_id = ? AND r.visit_id = ? ORDER BY r.id DESC`,
@@ -4710,13 +5156,11 @@ function buildApp(): Express {
           .status(400)
           .json({ error: "This visit has no valid 17-character VIN." });
       const mode = autoCheckMode();
-      if (mode === "live")
-        return res
-          .status(503)
-          .json({
-            error:
-              "AutoCheck is not connected yet. Ask the owner to finish the Experian setup.",
-          });
+      if (mode === "live" && !hubConfig())
+        return res.status(503).json({
+          error:
+            "AutoCheck is not connected yet. Ask the owner to finish the AutoCheck setup.",
+        });
       const [people] = await getPool().query<RowDataPacket[]>(
         "SELECT first_name, last_name FROM users WHERE id = ? LIMIT 1",
         [actor.id],
@@ -4725,6 +5169,117 @@ function buildApp(): Express {
       const expiresAt = new Date(
         createdAt.getTime() + VEHICLE_REPORT_RETENTION_DAYS * 86_400_000,
       );
+      if (mode === "live") {
+        const idempotencyKey = `starkeeper-t${tenantId(req)}-v${visit.id}-${crypto.randomUUID()}`;
+        const [inserted] = await getPool().query<ResultSetHeader>(
+          `INSERT INTO vehicle_reports (tenant_id, visit_id, user_id, provider, mode, vin, consent_name,
+                                        status, job_status, idempotency_key, expires_at)
+           VALUES (?, ?, ?, 'autocheck', 'live', ?, ?, 'pending', 'queued', ?, ?)`,
+          [
+            tenantId(req),
+            visit.id,
+            actor.id,
+            vin,
+            parsed.data.consentName,
+            idempotencyKey,
+            expiresAt,
+          ],
+        );
+        const reportRowId = inserted.insertId;
+        const row = {
+          id: reportRowId,
+          tenant_id: tenantId(req),
+          visit_id: visit.id,
+          mode: "live",
+          status: "pending",
+          hub_job_id: null as string | null,
+          hub_report_id: null as string | null,
+        } as unknown as RowDataPacket;
+        try {
+          const job = await createHubReportJob({
+            vin,
+            idempotencyKey,
+            externalRef: `vehicle_report:${reportRowId}`,
+            currentOdometer: visit.odometer ? Number(visit.odometer) : null,
+          });
+          await getPool().query(
+            `UPDATE vehicle_reports SET hub_job_id = ?, hub_report_id = ?, job_status = ?, error_code = ?, eta_seconds = ?
+              WHERE id = ?`,
+            [
+              job.jobId,
+              job.reportId,
+              job.status,
+              job.errorCode,
+              job.etaSeconds,
+              reportRowId,
+            ],
+          );
+          row.hub_job_id = job.jobId;
+          row.hub_report_id = job.reportId;
+          await writeAudit(
+            tenantId(req),
+            actor.id,
+            "vehicle_report.create",
+            "vehicle_report",
+            reportRowId,
+            {
+              visitId: Number(visit.id),
+              vin,
+              mode,
+              hubJobId: job.jobId,
+              reused: Boolean(job.reused),
+              merged: Boolean(job.merged),
+            },
+          );
+          const outcome = hubJobOutcome(job);
+          if (outcome === "ready")
+            await completeVehicleReport(row, String(job.reportId));
+          else if (outcome === "failed")
+            await failVehicleReport(
+              row,
+              job.errorCode || job.status,
+              job.status,
+            );
+          const [after] = await getPool().query<RowDataPacket[]>(
+            "SELECT status, eta_seconds, error_code FROM vehicle_reports WHERE id = ? LIMIT 1",
+            [reportRowId],
+          );
+          return res.status(after[0]?.status === "pending" ? 202 : 201).json({
+            id: reportRowId,
+            mode,
+            status: after[0]?.status ?? "pending",
+            etaSeconds: after[0]?.eta_seconds ?? null,
+            errorCode: after[0]?.error_code ?? null,
+            expiresAt,
+          });
+        } catch (error) {
+          const hub = error instanceof HubError ? error : null;
+          await failVehicleReport(row, hub?.code || "hub_error", null);
+          console.error(
+            "[reports] hub job failed:",
+            reportRowId,
+            hub
+              ? `${hub.status} ${hub.code}`
+              : error instanceof Error
+                ? error.message
+                : error,
+          );
+          if (hub?.status === 422)
+            return res
+              .status(422)
+              .json({ error: "AutoCheck could not read that VIN." });
+          if (hub?.status === 429)
+            return res.status(429).json({
+              error: "AutoCheck is busy. Try again in a minute.",
+            });
+          if (hub && [401, 403, 503].includes(hub.status))
+            return res.status(503).json({
+              error:
+                "AutoCheck is not connected yet. Ask the owner to finish the AutoCheck setup.",
+            });
+          return res.status(502).json({ error: hubErrorMessage(hub?.code) });
+        }
+      }
       try {
         const html = sampleAutoCheckHtml({
           vin,
@@ -4740,7 +5295,7 @@ function buildApp(): Express {
           createdAt,
           expiresAt,
         });
-        const ref = await storeReportHtml(
+        const ref = await storeReportContent(
           `t${tenantId(req)}-v${visit.id}-${createdAt.getTime()}`,
           html,
         );
@@ -4770,7 +5325,9 @@ function buildApp(): Express {
             mode,
           },
         );
-        res.status(201).json({ id: result.insertId, mode, expiresAt });
+        res
+          .status(201)
+          .json({ id: result.insertId, mode, status: "ready", expiresAt });
       } catch (error) {
         console.error(
           "[reports] create failed:",
@@ -4783,24 +5340,116 @@ function buildApp(): Express {
     },
   );
 
+  const VEHICLE_REPORT_COLUMNS = `r.id, r.tenant_id, r.visit_id, r.mode, r.vin, r.consent_name, r.status,
+    r.storage_ref, r.hub_job_id, r.hub_report_id, r.job_status, r.error_code, r.eta_seconds,
+    r.expires_at, r.created_at, r.completed_at`;
+
+  const loadVehicleReportRow = async (id: string, tenant: number) => {
+    const [rows] = await getPool().query<RowDataPacket[]>(
+      `SELECT ${VEHICLE_REPORT_COLUMNS}, u.first_name, u.last_name
+         FROM vehicle_reports r LEFT JOIN users u ON u.id = r.user_id
+        WHERE r.id = ? AND r.tenant_id = ? LIMIT 1`,
+      [id, tenant],
+    );
+    return rows[0] ?? null;
+  };
+
+  const publicVehicleReport = (row: RowDataPacket) => {
+    const {
+      storage_ref: _ref,
+      tenant_id: _tenant,
+      visit_id: _visit,
+      hub_job_id: _job,
+      hub_report_id: _report,
+      ...rest
+    } = row;
+    return rest;
+  };
+
+  // Status of one report. A pending live report does one hub long-poll (?wait=1..25 s) and saves the result.
+  app.get(
+    "/api/admin/vehicle-reports/:id",
+    requireAuth,
+    requireTenant(READ_ROLES),
+    async (req: AuthedRequest, res) => {
+      let row = await loadVehicleReportRow(qstr(req.params.id), tenantId(req));
+      if (!row) return res.status(404).json({ error: "Report not found." });
+      if (row.status === "pending") {
+        const wait = Math.min(
+          25,
+          Math.max(0, Number(qstr(req.query.wait)) || 0),
+        );
+        await refreshVehicleReport(row, wait);
+        row =
+          (await loadVehicleReportRow(String(row.id), tenantId(req))) ?? row;
+      }
+      let data: AutoCheckReport | null = null;
+      if (row.mode === "live" && row.status === "ready" && row.storage_ref) {
+        const json = await loadReportContent(String(row.storage_ref)).catch(
+          () => null,
+        );
+        try {
+          data = json ? normalizeAutoCheckReport(JSON.parse(json)) : null;
+        } catch {
+          data = null;
+        }
+      }
+      res.setHeader("Cache-Control", "no-store");
+      res.json({ report: publicVehicleReport(row), data });
+    },
+  );
+
   app.get(
     "/api/admin/vehicle-reports/:id/html",
     requireAuth,
     requireTenant(READ_ROLES),
     async (req: AuthedRequest, res) => {
       const [rows] = await getPool().query<RowDataPacket[]>(
-        "SELECT id, storage_ref, status FROM vehicle_reports WHERE id = ? AND tenant_id = ? LIMIT 1",
+        `SELECT r.id, r.mode, r.vin, r.consent_name, r.storage_ref, r.status, r.created_at, r.expires_at,
+                u.first_name, u.last_name, t.name AS shop_name
+           FROM vehicle_reports r
+           JOIN tenants t ON t.id = r.tenant_id
+           LEFT JOIN users u ON u.id = r.user_id
+          WHERE r.id = ? AND r.tenant_id = ? LIMIT 1`,
         [qstr(req.params.id), tenantId(req)],
       );
       const row = rows[0];
       if (!row) return res.status(404).json({ error: "Report not found." });
+      if (row.status === "pending")
+        return res
+          .status(409)
+          .json({ error: "The report is still being pulled." });
+      if (row.status === "failed")
+        return res
+          .status(410)
+          .json({ error: "This report could not be pulled." });
       if (row.status !== "ready" || !row.storage_ref)
         return res
           .status(410)
           .json({ error: "This report was deleted after 90 days." });
-      const html = await loadReportHtml(String(row.storage_ref)).catch(
+      const content = await loadReportContent(String(row.storage_ref)).catch(
         () => null,
       );
+      let html = content;
+      if (content && row.mode === "live") {
+        try {
+          html = autoCheckReportHtml(
+            normalizeAutoCheckReport(JSON.parse(content)),
+            {
+              vin: String(row.vin),
+              shopName: String(row.shop_name || ""),
+              consentName: String(row.consent_name),
+              ranBy:
+                `${row.first_name ?? ""} ${row.last_name ?? ""}`.trim() ||
+                "Staff",
+              createdAt: new Date(row.created_at),
+              expiresAt: new Date(row.expires_at),
+            },
+          );
+        } catch {
+          html = null;
+        }
+      }
       if (!html)
         return res
           .status(410)

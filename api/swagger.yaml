@@ -161,7 +161,7 @@ paths:
       summary: Exchange a PIN for a shift token sent as X-Station-Pin. On an owner session any shop PIN works after that owner has a PIN, and the owner PIN returns to the full menu. On a personal session only that person's PIN works. The token lasts 12 hours. A correct PIN also opens a locked login. Shop routes stay closed for that login until then.
   /api/admin/lookups:
     post:
-      summary: BAR inspection history when BAR_APP_ID and BAR_APP_KEY are set. Otherwise the technician records what the public inspection page shows. provider vinaudit uses VINAUDIT_API_KEY, VINAUDIT_USER, and VINAUDIT_PASS. It reuses a report id for the same VIN for 90 days. Title history is guidance only. AutoCheck still uses AUTOCHECK_API_URL and AUTOCHECK_API_KEY.
+      summary: BAR inspection history when BAR_APP_ID and BAR_APP_KEY are set. Otherwise the technician records what the public inspection page shows. provider vinaudit uses VINAUDIT_API_KEY, VINAUDIT_USER, and VINAUDIT_PASS. It reuses a report id for the same VIN for 90 days. Title history is guidance only. AutoCheck still uses AUTOCHECK_API_URL and AUTOCHECK_API_KEY here. Full AutoCheck reports go through /api/admin/visits/{id}/vehicle-reports.
   /api/admin/visits/{id}/no-sale:
     post:
       summary: Close a visit without an invoice. A reason and a sentence are required. Existing reasons only gain notes.
@@ -183,6 +183,66 @@ paths:
   /api/admin/directory:
     get:
       summary: Employee names for grid filters
+  /api/admin/visits/{id}/vehicle-reports:
+    get:
+      summary: AutoCheck reports run on this visit, newest first, with mode (sandbox or live) and retentionDays. Rows carry status pending, ready, failed, or purged, plus job_status, error_code, and eta_seconds for live reports.
+    post:
+      summary: >-
+        Run an AutoCheck report the customer asked for. Body consentName and consent true. Sends the VIN only.
+        AUTOCHECK_MODE=sandbox stores a watermarked SAMPLE and returns 201 ready.
+        AUTOCHECK_MODE=live queues a Gomez Report Hub job (GOMEZ_HUB_URL, GOMEZ_HUB_API_KEY) and returns 202 pending with etaSeconds,
+        or 201 ready when the hub reuses a pull from the last GOMEZ_HUB_MAX_AGE_HOURS (default 24).
+      responses:
+        "201":
+          description: Report ready (sandbox, or a reused live pull)
+        "202":
+          description: Live report pending. Poll GET /api/admin/vehicle-reports/{id}.
+        "400":
+          description: Missing consent or no valid 17-character VIN
+        "404":
+          description: Visit not in this shop
+        "422":
+          description: AutoCheck could not read the VIN
+        "429":
+          description: Report hub is busy
+        "502":
+          description: Report hub error
+        "503":
+          description: AutoCheck live mode without a hub key
+  /api/admin/vehicle-reports/{id}:
+    get:
+      summary: >-
+        Status of one report. When it is pending, the API asks the report hub once, waiting up to ?wait seconds (0 to 25),
+        and stores the report in US object storage once the job completes. Returns { report, data }. data is the
+        structured AutoCheck report (score, flags, vehicle, events; every field nullable) for live reports that are ready.
+        A job waiting for the AutoCheck account to sign in stays pending.
+      parameters:
+        - in: query
+          name: wait
+          schema:
+            type: integer
+            minimum: 0
+            maximum: 25
+      responses:
+        "200":
+          description: Report status, with data when ready
+        "404":
+          description: Report not in this shop
+  /api/admin/vehicle-reports/{id}/html:
+    get:
+      summary: Printable report HTML ({ html }). Sandbox reports are the stored SAMPLE. Live reports are rendered from the stored AutoCheck data.
+      responses:
+        "200":
+          description: Printable HTML
+        "404":
+          description: Report not in this shop
+        "409":
+          description: Still pending
+        "410":
+          description: Failed, purged after 90 days, or no longer available
+  /api/cron/report-purge:
+    get:
+      summary: Daily Vercel cron. Deletes AutoCheck report content past 90 days and keeps the audit row. Authorization Bearer CRON_SECRET.
   /api/cron/reminders:
     get:
       summary: Daily Vercel cron. Sends due reminder emails. Authorization Bearer CRON_SECRET. 15:00 UTC (8:00 AM Pacific during daylight time).

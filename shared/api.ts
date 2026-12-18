@@ -82,3 +82,117 @@ export interface ReportSummary extends DashboardSummary {
   visits: number;
   issuedReceiptsCents: number;
 }
+
+// ── Gomez Report Hub (AutoCheck vehicle history) ─────────────────────────────
+// The hub copies AutoCheck text exactly as shown. Every field is nullable: null = not on the page.
+
+export type HubJobStatus = "queued" | "claimed" | "completed" | "failed" | "expired" | "cancelled";
+
+export interface HubReportJob {
+  jobId: string | null;
+  status: HubJobStatus;
+  attempts?: number | null;
+  errorCode?: string | null;
+  errorMessage?: string | null;
+  reportId?: string | null;
+  queuePosition?: number | null;
+  etaSeconds?: number | null;
+  merged?: boolean | null;
+  reused?: boolean | null;
+  requestedAt?: string | null;
+  claimedAt?: string | null;
+  completedAt?: string | null;
+  deadlineAt?: string | null;
+}
+
+export interface AutoCheckEvent {
+  date: string | null;
+  location: string | null;
+  odometer: string | number | null;
+  source: string | null;
+  details: string | null;
+}
+
+export interface AutoCheckInspection {
+  date: string | null;
+  odometer: number | null;
+  result: "pass" | "fail" | "other" | null;
+}
+
+export interface AutoCheckVehicle {
+  year: string | number | null;
+  make: string | null;
+  model: string | null;
+  trim: string | null;
+  description: string | null;
+  class: string | null;
+  countryOfAssembly: string | null;
+  estimatedInService: string | null;
+  vehicleUse: string | null;
+  lastReportedOdometer: string | number | null;
+}
+
+export interface AutoCheckScore {
+  value: number | null;
+  rangeLow: number | null;
+  rangeHigh: number | null;
+}
+
+export interface AutoCheckFlags {
+  score: number | null;
+  scoreRange: { low: number | null; high: number | null } | null;
+  titleBrandClean: boolean | null;
+  lienReported: boolean | null;
+  rentalUse: boolean | null;
+  accidentReported: boolean | null;
+  structuralDamage: boolean | null;
+  airbagDeployed: boolean | null;
+  openRecall: boolean | null;
+  odometerIssue: boolean | null;
+  buybackEligible: boolean | null;
+}
+
+export interface AutoCheckReport {
+  reportId: string | null;
+  schemaVersion: string | null;
+  data: {
+    vin: string | null;
+    pulledAt: string | null;
+    reportDate: string | null;
+    noRecords: boolean | null;
+    vehicle: Partial<AutoCheckVehicle> | null;
+    score: Partial<AutoCheckScore> | null;
+    glance: Record<string, unknown> | null;
+    damage: Record<string, unknown> | null;
+    odometerChecks: Record<string, unknown> | null;
+    events: Partial<AutoCheckEvent>[] | null;
+    inspections: Partial<AutoCheckInspection>[] | null;
+    sections: Record<string, unknown> | null;
+  } | null;
+  flags: Partial<AutoCheckFlags> | null;
+  signals: Record<string, unknown> | null;
+}
+
+export type VehicleReportStatus = "pending" | "ready" | "failed" | "purged";
+
+export interface VehicleReportRow {
+  id: number;
+  mode: "sandbox" | "live";
+  vin: string;
+  consent_name: string;
+  status: VehicleReportStatus;
+  job_status: HubJobStatus | null;
+  error_code: string | null;
+  eta_seconds: number | null;
+  expires_at: string;
+  created_at: string;
+  completed_at: string | null;
+  first_name?: string | null;
+  last_name?: string | null;
+}
+
+export interface VehicleReportDetail {
+  report: VehicleReportRow;
+  /** Structured AutoCheck data for live reports once ready. Sandbox reports only print. */
+  data: AutoCheckReport | null;
+}

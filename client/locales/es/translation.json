@@ -418,6 +418,47 @@
     "keptUntil": "se guarda hasta {{date}}",
     "purged": "borrado después de 90 días",
     "amount": "Monto del reporte AutoCheck (opcional)",
-    "line": "Reporte de historial AutoCheck"
+    "line": "Reporte de historial AutoCheck",
+    "runLive": "Pedir reporte AutoCheck",
+    "started": "Reporte AutoCheck solicitado. Suele tardar de 1 a 4 minutos. Puede seguir trabajando.",
+    "readyLive": "Reporte AutoCheck listo.",
+    "pending": "obteniendo el reporte",
+    "pendingEta_one": "obteniendo el reporte, aprox. {{count}} minuto",
+    "pendingEta_other": "obteniendo el reporte, aprox. {{count}} minutos",
+    "view": "Ver",
+    "hide": "Ocultar",
+    "score": "Puntaje AutoCheck",
+    "scoreRange": "Vehículos similares {{low}} a {{high}}",
+    "lastOdometer": "Último odómetro reportado",
+    "flagsTitle": "Revisiones del reporte",
+    "yes": "Sí",
+    "no": "No",
+    "notShown": "No aparece",
+    "flags": {
+      "titleBrandClean": "Título limpio",
+      "accidentReported": "Accidente reportado",
+      "structuralDamage": "Daño estructural",
+      "airbagDeployed": "Bolsa de aire activada",
+      "odometerIssue": "Problema de odómetro",
+      "lienReported": "Gravamen reportado",
+      "rentalUse": "Uso de renta",
+      "openRecall": "Llamado a revisión abierto",
+      "buybackEligible": "Protección de recompra"
+    },
+    "history_one": "Historial ({{count}} evento)",
+    "history_other": "Historial ({{count}} eventos)",
+    "noEvents": "Este reporte no tiene eventos de historial.",
+    "eventDate": "Fecha",
+    "eventLocation": "Lugar",
+    "eventOdometer": "Odómetro",
+    "eventSource": "Fuente",
+    "eventDetails": "Detalles",
+    "errors": {
+      "noRecord": "AutoCheck no tiene registro de este VIN.",
+      "waiting": "Esperando que se inicie sesión en la cuenta de AutoCheck.",
+      "deadline": "No se pudo obtener el reporte en 24 horas. Intente de nuevo.",
+      "cancelled": "Cancelado.",
+      "generic": "No se pudo obtener el reporte. Intente más tarde."
+    }
   }
 }
