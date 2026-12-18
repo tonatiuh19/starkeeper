@@ -14,7 +14,7 @@ import express, {
   type Response,
 } from "express";
 import rateLimit from "express-rate-limit";
-import { put as blobPut, del as blobDel } from "@vercel/blob";
+import { put as blobPut, del as blobDel, get as blobGet } from "@vercel/blob";
 import fs from "fs";
 import path from "path";
 import jwt from "jsonwebtoken";
@@ -1457,7 +1457,8 @@ function localReportDir(): string {
   return path.join(process.cwd(), ".data", "reports");
 }
 
-/** US object storage. Local disk only outside production when no Blob token is set (dev / demo).
+/** US object storage: a private Vercel Blob store (iad1), read only through the API with the store token.
+ * Local disk only outside production when no Blob token is set (dev / demo).
  * Sandbox reports are HTML. Live (hub) reports are the AutoCheck JSON. */
 async function storeReportContent(
   key: string,
@@ -1466,7 +1467,7 @@ async function storeReportContent(
 ): Promise<string> {
   if (process.env.BLOB_READ_WRITE_TOKEN?.trim()) {
     const blob = await blobPut(`vehicle-reports/${key}.${ext}`, content, {
-      access: "public",
+      access: "private",
       addRandomSuffix: true,
       contentType:
         ext === "json"
@@ -1488,8 +1489,9 @@ async function loadReportContent(ref: string): Promise<string | null> {
     const file = path.join(localReportDir(), path.basename(ref.slice(6)));
     return fs.existsSync(file) ? fs.readFileSync(file, "utf8") : null;
   }
-  const response = await fetch(ref);
-  return response.ok ? await response.text() : null;
+  const result = await blobGet(ref, { access: "private", useCache: false });
+  if (!result || result.statusCode !== 200) return null;
+  return await new Response(result.stream).text();
 }
 
 async function deleteReportContent(ref: string): Promise<void> {
